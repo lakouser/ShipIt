@@ -2,6 +2,7 @@ import { ASSUMED_TAPS_PER_SECOND, EFFECTS, FUNDING, MAIL, RIVALS, type EffectId 
 import { addDebt } from './debt';
 import { addLines, typicalOutput } from './economy';
 import { applyEffect, grantScript } from './effects';
+import { masteryTotal } from './mastery';
 import { Decimal, fmt } from './num';
 import type { Rng } from './rng';
 import type { GameState, MailItem } from './state';
@@ -131,6 +132,50 @@ export const STORY_MAIL: readonly MailDef[] = [
     when: (s) => s.unlocked.rfcs,
   },
   {
+    id: 'critics',
+    from: 'marketing@ship-it',
+    subject: 'we got REVIEWED',
+    body: [
+      'People who write about software wrote about ours. I have printed it out. I have printed it out twice.',
+      'Every kind of project has its own critics: a game engine is not reviewed by the people who review an ERP, thankfully for everyone. Keep one kind well reviewed and it makes a name with them, and a name brings users before the release is even out.',
+      'The release panel shows who is reading and what they think of us so far. co/market keeps the clippings.',
+    ],
+    when: (s) => s.market.reviews.length >= 2,
+  },
+  {
+    id: 'mastery',
+    from: 'intern@ship-it',
+    subject: 'i think i get it now',
+    body: [
+      'Three releases in and the language finally makes sense to me. I stopped fighting the compiler. We have an understanding.',
+      'It seems to work like that for everyone: every release teaches a bit of the language it is written in, and it sticks, even after a rewrite in something else. more/stats has a list.',
+      'Is it true each language has things only it can teach? Asking for my next rewrite.',
+    ],
+    when: (s) => masteryTotal(s) >= 1,
+  },
+  {
+    id: 'reserve',
+    from: 'finance@ship-it',
+    subject: 'the account is always empty',
+    body: [
+      'Quick flag from finance: deps.yml buys a package the instant we can afford one. Efficient. It also means the balance is zero when a good applicant walks in.',
+      'There is a setting under it in ship/auto now: keep a few minutes of output in the bank. Hires and refactors come out of that.',
+      'I would set it before the next interview. The last candidate saw the balance.',
+    ],
+    when: (s) => s.unlocked.team && s.stats.ships >= 2,
+  },
+  {
+    id: 'promotion',
+    from: 'hr@ship-it',
+    subject: 'promotion cycle',
+    body: [
+      'Someone on the team has been here long enough to be promoted, and unlike most promotion cycles this one took no meetings.',
+      'People get better the longer they stay: each step up the ladder adds to whatever role they are in. It keeps happening while you are away. Letting someone go starts their replacement from the bottom.',
+      'Please do not promote the duck. We have been over this.',
+    ],
+    when: (s) => s.stats.promotions >= 1,
+  },
+  {
     id: 'dave',
     from: 'unknown sender',
     subject: '(no subject)',
@@ -155,6 +200,17 @@ export const STORY_MAIL: readonly MailDef[] = [
       'Hello team. I am the new CTO. I have read the codebase and I have notes.',
       'We are starting over in the language you picked. Stars and dotfiles are gone, but everything you write now counts for far more, and there are new packages nobody could afford before.',
       'Every round from here is another rewrite, and another choice of stack. Also, who is Dave, and why does he still have commit access?',
+    ],
+    when: (s) => s.round >= 1,
+  },
+  {
+    id: 'build',
+    from: 'ci-bot@ship-it',
+    subject: 'build #1 queued',
+    body: [
+      'This is an automated message. The codebase is now large enough to have a build, and the build is now slow enough to have opinions.',
+      'A release cannot merge until its build passes. It starts when the release does and takes well under a minute, so you will only notice when releases come quickly, which after a funding round they do. Every major version makes it a little longer.',
+      'Use the time. Merge a sprint. The build is green more often when someone is watching.',
     ],
     when: (s) => s.round >= 1,
   },
@@ -307,6 +363,17 @@ export const STORY_MAIL: readonly MailDef[] = [
     when: (s) => s.round >= 4,
   },
   {
+    id: 'plans',
+    from: 'cfo@ship-it',
+    subject: 'making the number',
+    body: [
+      'Welcome to being public. Four times an hour the board compares what we made with what they guessed we would make. They guess high when we are growing fast, and they notice when we stop.',
+      'Once a quarter you get one lever, in the quarter panel. Raise prices and the number goes up now, while the users drift faster. Pay for marketing and the next releases land harder. Buy back shares and the stock, which is what we pay for rivals with, goes up.',
+      'One plan a quarter, and no taking it back. No plan is also a plan. It is the one I usually recommend, and nobody listens.',
+    ],
+    when: (s) => s.corp.ipoAt > 0,
+  },
+  {
     id: 'lastrival',
     from: 'legal@ship-it',
     subject: 'about the last one',
@@ -338,6 +405,17 @@ export const STORY_MAIL: readonly MailDef[] = [
       'i kept your desk. quack. - D',
     ],
     when: (s) => s.founder.exits >= 1,
+  },
+  {
+    id: 'industry',
+    from: 'unknown sender',
+    subject: 're: re: no one left',
+    body: [
+      'a different business this time. different customers, different rules. the rules are on the round panel and they hold until you sell this one too.',
+      'the languages you learned came with you. so did i.',
+      'quack. - D',
+    ],
+    when: (s) => s.founder.industry !== 'devtools',
   },
 ];
 

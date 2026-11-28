@@ -6,7 +6,7 @@ import { debtPerMinute } from '../src/core/debt';
 import { perSecond, perTap } from '../src/core/economy';
 import type { GameEvent } from '../src/core/game';
 import { STORY_MAIL, CHOICE_MAIL } from '../src/core/mail';
-import { chart, chartMultiplier, reviewScore, rivalUsers, standing } from '../src/core/market';
+import { chart, chartMultiplier, reviewScore, rivalUsers, standing, usersNow } from '../src/core/market';
 import { mods } from '../src/core/mods';
 import { D } from '../src/core/num';
 import { deserialize, serialize } from '../src/core/save';
@@ -243,7 +243,11 @@ describe('the IPO and quarters', () => {
     expect(rivalsLeft(t.state).some((r) => r.id === 'hello')).toBe(false);
     expect(t.game.acquire('hello')).toBeNull();
     const foo = RIVALS[1];
-    expect(acquirePrice(t.state, foo, t.now)).toBeCloseTo((rivalUsers(t.state, foo, t.now) * CORP.pricePerUser * CORP.acquireGrowth) / (t.state.corp.stock / 100));
+    // Dearer for every rival bought before, and never priced below a company a few percent of your own size.
+    const sized = Math.max(rivalUsers(t.state, foo, t.now) * CORP.acquireGrowth, usersNow(t.state) * CORP.minTargetShare);
+    expect(acquirePrice(t.state, foo, t.now)).toBeCloseTo((sized * CORP.pricePerUser) / (t.state.corp.stock / 100));
+    const big = RIVALS[RIVALS.length - 1];
+    expect(acquirePrice(t.state, big, t.now)).toBeCloseTo((rivalUsers(t.state, big, t.now) * CORP.pricePerUser * CORP.acquireGrowth) / (t.state.corp.stock / 100));
   });
 
   it('with every rival bought, the chart is just you and drifting users simply leave', () => {

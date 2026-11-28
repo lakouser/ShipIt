@@ -1,3 +1,6 @@
+import { industryOf } from '../../core/founder';
+import { devLevel, devTitle } from '../../core/team';
+import { masteryHtml } from './stack';
 import { careerTitle, nextTitle } from '../../core/career';
 import { FOUNDER, FOUNDER_TRAITS, FUNDING, RFCS } from '../../core/content';
 import { projectOf, starBonus } from '../../core/economy';
@@ -6,7 +9,7 @@ import type { Game } from '../../core/game';
 import { fmt, fmtDuration, fmtMul, fmtRate } from '../../core/num';
 import { currentVersion } from '../../core/ship';
 import type { GameState, ReleaseEntry } from '../../core/state';
-import { setHtml, setText } from '../dom';
+import { esc, setHtml, setText } from '../dom';
 import { tint } from '../hl';
 import { BOAT } from '../icons';
 import { starRate } from './ship';
@@ -43,6 +46,13 @@ function releaseLog(s: GameState): string {
   return `<div class="cmd gap"><span><span class="ps">$</span> git log --oneline --tags</span><span class="aside">last ${s.releaseLog.length}</span></div><div class="rlog">${rows}</div>`;
 }
 
+/** The team by seniority: "2 senior, 1 junior". */
+function teamSummary(s: GameState): string {
+  const counts = new Map<string, number>();
+  for (const d of [...s.team].sort((a, b) => devLevel(b) - devLevel(a))) counts.set(devTitle(d), (counts.get(devTitle(d)) ?? 0) + 1);
+  return [...counts].map(([title, n]) => `${n} ${title}`).join(', ');
+}
+
 export function renderStats(game: Game): string {
   const s = game.state;
   const project = projectOf(s);
@@ -65,11 +75,13 @@ export function renderStats(game: Game): string {
         ${row('sprints', `${tint('num', s.stats.sprints)} merged`)}
         ${row('bugs', `${tint('bug', s.stats.bugs)} squashed`)}
         ${s.stats.bossesBeaten + s.stats.bossesFailed > 0 ? row('bosses', `${tint('num', s.stats.bossesBeaten)} beaten, ${tint('num', s.stats.bossesFailed)} lost`) : ''}
-        ${s.team.length ? row('team', `${tint('num', s.team.length)} developer${s.team.length === 1 ? '' : 's'}`) : ''}
+        ${s.team.length ? row('team', `${tint('num', s.team.length)} developer${s.team.length === 1 ? '' : 's'} <span class="cm">· ${teamSummary(s)}</span>`) : ''}
+        ${s.founder.industry !== 'devtools' ? row('industry', esc(industryOf(s).name.toLowerCase())) : ''}
         ${row('uptime', '', ' class="h h-time" data-f-up')}
       </div>
     </div>
     ${releaseLog(s)}
+    ${masteryHtml(s)}
     <div class="cmd gap"><span><span class="ps">$</span> git log --since=6.weeks</span><span class="aside">streak ${tint('time', `${s.streak.count} day${s.streak.count === 1 ? '' : 's'}`)}</span></div>
     ${streakGrid(game)}
     <small class="dim">play each day for a bonus; every 3rd day adds turbo.sh, every 7th sudo.sh</small>`;
@@ -78,7 +90,7 @@ export function renderStats(game: Game): string {
 /** Changes when the stats page lists something new (a release, a title, a streak day, a teammate). */
 export const statsKey = (game: Game): string => {
   const s = game.state;
-  return [s.releaseLog.length, s.releaseLog[0]?.at ?? 0, careerTitle(s), s.round, s.stats.sprints, s.stats.bugs, s.stats.bossesBeaten, s.stats.bossesFailed, s.team.length, s.streak.count, s.streak.days.length].join('|');
+  return [s.releaseLog.length, s.releaseLog[0]?.at ?? 0, careerTitle(s), s.round, s.stats.sprints, s.stats.bugs, s.stats.bossesBeaten, s.stats.bossesFailed, s.team.length, s.streak.count, s.streak.days.length, s.stats.ships, s.stats.promotions].join('|');
 };
 
 export function refreshStats(game: Game, root: HTMLElement): void {

@@ -1,16 +1,18 @@
-import { AUTOMATION, CHALLENGES, COMPANY_PERKS, CORP, FOUNDER, FOUNDER_TRAITS, FUNDING, MAJOR, PERKS, ROUNDS, RULE_ACTIONS, RULE_TRIGGERS, RULES, SHIP, STACKS, WORKFLOWS, type FounderTraitId, type LanguageId, type PerkBranch, type ProjectId } from '../../core/content';
+import { AUTOMATION, BUILD, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, FOUNDER, FOUNDER_TRAITS, FUNDING, INDUSTRIES, MAJOR, PERKS, PLANS, REPUTATION, ROADMAP, ROUNDS, RULE_ACTIONS, RULE_TRIGGERS, RULES, SEGMENTS, SHIP, STACKS, WORKFLOWS, type FounderTraitId, type IndustryId, type LanguageId, type PerkBranch, type PlanId, type ProjectDef, type ProjectId } from '../../core/content';
 import { corpMultiplier, quarterLeft, quarterProjection, quarterRunRate } from '../../core/corp';
 import { coverage } from '../../core/coverage';
 import { companyLevel, projectOf, starBonus } from '../../core/economy';
-import { canFound } from '../../core/founder';
+import { canFound, industryOf } from '../../core/founder';
 import { canRaise, companyPerkCost, companyPerkStatus, equityAvailable, equityFor, roundName, starsForNextRound } from '../../core/funding';
 import type { Game } from '../../core/game';
 import { findChallenge, majorsUnlocked, starsForNextXp, xpAvailable } from '../../core/major';
+import { criticOf, fitsRoadmap, reputationOf } from '../../core/market';
 import { clock, fmt, fmtMoney, fmtMul } from '../../core/num';
+import { canPlan, findPlan, planCost } from '../../core/plans';
 import { perkCost, perkLevel, perkStatus, spendableStars } from '../../core/perks';
 import { milestoneBonus } from '../../core/quests';
 import { ruleSlots, rulesUnlocked } from '../../core/rules';
-import { linesForStars, nextProjects, nextVersion, shipGain, starsAvailable, starsPerMinute } from '../../core/ship';
+import { buildLeft, buildSeconds, linesForStars, nextProjects, nextVersion, shipGain, starsAvailable, starsPerMinute } from '../../core/ship';
 import type { GameState } from '../../core/state';
 import { releasesShipped, workflowOn, workflowUnlocked } from '../../core/workflows';
 import { esc, setHtml, setText } from '../dom';
@@ -58,6 +60,20 @@ function readyText(s: GameState, stars: number): string {
   return `${tint('star', `+${pct(gain)} ★`)} now · ready at ${tint('loc', `+${pct(SHIP.readyAt)}`)}${extra}`;
 }
 
+/** Who a kind of app is for, who reviews it, and the name the app has with them: "for developers · The Terminal Tribune · respected 4.1★ +15% users". */
+export function pressLine(s: GameState, p: ProjectDef): string {
+  const critic = criticOf(p.id);
+  const rep = reputationOf(s, p.id);
+  const audience = SEGMENTS.find((x) => x.id === p.audience)?.name ?? 'everyone';
+  const bonus = REPUTATION.users[rep.tier];
+  const name =
+    rep.n === 0 ? 'no reviews yet'
+    : rep.tier === 'unknown' ? `${rep.score.toFixed(1)}★ · ${REPUTATION.minReviews - rep.n} more to make a name`
+    : `${rep.tier} ${rep.score.toFixed(1)}★${bonus !== 1 ? ` · ${bonus > 1 ? '+' : ''}${Math.round((bonus - 1) * 100)}% users` : ''}`;
+  const fit = fitsRoadmap(s, p.id) ? ` · fits the roadmap: +${Math.round((ROADMAP.fitUsers - 1) * 100)}% users` : '';
+  return `for ${audience} · ${critic.outlet}: ${name}${fit}`;
+}
+
 /** Chips for what the next release builds (only once there is a choice); the picked one's rules below. */
 function projectPicker(game: Game, view: ShipView): string {
   const options = nextProjects(game.state);
@@ -72,6 +88,7 @@ function projectPicker(game: Game, view: ShipView): string {
       .map((p) => `<button class="pj" role="radio" data-project="${p.id}" aria-checked="${p.id === picked.id}">${esc(p.name.toLowerCase())}</button>`)
       .join('')}${more > 0 ? `<button class="pj more" data-moreprojects>+${more}</button>` : ''}</div>
     <small>${hl(`${picked.blurb.toLowerCase()} · ${picked.rules.join(' · ')}`)}</small>
+    ${game.state.market.startedAt ? `<small class="cm">${hl(pressLine(game.state, picked))}</small>` : ''}
   </div>`;
 }
 
@@ -89,8 +106,10 @@ export function renderShip(game: Game, view: ShipView): string {
         ${cssBar('data-run-bar', 'star')}
         <div class="chk"><span>★ per minute</span><b data-rate></b></div>
         <div class="chk"><span>checks</span><b data-ready></b></div>
+        <div class="chk"><span>build</span><b data-build></b></div>
         ${s.unlocked.tests ? `<div class="chk"><span>tests</span><b data-cov></b></div>` : ''}
         ${s.challenge ? `<div class="chk"><span>challenge/${findChallenge(s.challenge.id).branch}</span><b data-chal></b></div>` : ''}
+        ${s.market.startedAt ? `<div class="rules" data-press></div>` : ''}
       </div>
       <div class="diff">
         <div class="dl m" data-diff-stars-was></div>
@@ -107,7 +126,7 @@ export function renderShip(game: Game, view: ShipView): string {
 /** What `man ship` explains. */
 export const shipHelp = (): string =>
   hl(
-    `stars count every line shipped this run (since the last funding round or major version), so one big release beats several small ones: wait until checks say ready (+${Math.round(SHIP.readyAt * 100)}% stars). shipping resets lines, packages and tech debt; stars, dotfiles, the team, achievements and TODO bonuses carry over. each star adds ${Math.round(SHIP.bonusPerStar * 100)}% output, even once spent. from the second release you pick the next project, each with its own rules.`,
+    `stars count every line shipped this run (since the last funding round or major version), so one big release beats several small ones: wait until checks say ready (+${Math.round(SHIP.readyAt * 100)}% stars). a release can't merge before its build passes: ${BUILD.baseS}s from its start, ${BUILD.perMajorS}s more for every major version (up to ${BUILD.maxS}s), and ${CHALLENGE.buildMul} times as long for a challenge release. each kind of project has its own critics: good reviews make a name with them, and a name brings more users. shipping resets lines, packages and tech debt; stars, dotfiles, the team, achievements and TODO bonuses carry over. each star adds ${Math.round(SHIP.bonusPerStar * 100)}% output, even once spent. from the second release you pick the next project, each with its own rules.`,
   );
 
 export function refreshShip(game: Game, root: HTMLElement, view: ShipView): void {
@@ -122,6 +141,10 @@ export function refreshShip(game: Game, root: HTMLElement, view: ShipView): void
   const timed = s.releaseStartedAt >= 0;
   setHtml(root.querySelector('[data-rate]'), stars >= 1 && timed ? `${tint('star', starRate(rate))} now · best ${tint('star', starRate(Math.max(rate, s.releasePeak)))}` : `<span class="cm">${timed ? '—' : '— from your next release'}</span>`);
   setHtml(root.querySelector('[data-ready]'), readyText(s, stars));
+  const building = buildLeft(s, now);
+  setHtml(root.querySelector('[data-build]'), building > 0 ? `${tint('time', clock(building))} left <span class="cm">· takes ${buildSeconds(s)}s</span>` : `<span class="ok">✓</span> passed`);
+  const press = root.querySelector('[data-press]');
+  if (press) setHtml(press, hl(pressLine(s, projectOf(s))));
   if (s.unlocked.tests) {
     const cov = coverage(s);
     setHtml(root.querySelector('[data-cov]'), cov > 0 ? `${tint('loc', `${Math.round(cov * 100)}% coverage`)} · ${tint('star', `+${cov.toFixed(2)}★`)} review` : `<span class="cm">no tests · set a budget in work/tests</span>`);
@@ -159,19 +182,20 @@ export function refreshShip(game: Game, root: HTMLElement, view: ShipView): void
 
   const btn = root.querySelector<HTMLButtonElement>('[data-ship]');
   if (!btn) return;
-  btn.disabled = stars < 1;
-  btn.classList.toggle('arm', view.shipArmed && stars >= 1);
-  btn.classList.toggle('ready', !view.shipArmed && shipGain(s) >= SHIP.readyAt);
+  const mergeable = stars >= 1 && building <= 0;
+  btn.disabled = !mergeable;
+  btn.classList.toggle('arm', view.shipArmed && mergeable);
+  btn.classList.toggle('ready', !view.shipArmed && mergeable && shipGain(s) >= SHIP.readyAt);
   setText(
     btn.querySelector('[data-ship-text]'),
-    stars < 1 ? `needs ${fmt(linesForStars(s, 1).sub(s.thisRelease))} more lines` : view.shipArmed ? 'confirm: merge and reset lines?' : `merge release/v${nextVersion(s)}`,
+    stars < 1 ? `needs ${fmt(linesForStars(s, 1).sub(s.thisRelease))} more lines` : building > 0 ? `build running · ${clock(building)}` : view.shipArmed ? 'confirm: merge and reset lines?' : `merge release/v${nextVersion(s)}`,
   );
   setText(btn.querySelector('[data-ship-gain]'), stars < 1 ? '' : `+${fmt(payout)} ★`);
 }
 
 /** Changes when the release panel's layout (not just its numbers) needs rebuilding. */
 export const shipKey = (game: Game): string =>
-  `${nextProjects(game.state).length}|${game.state.round}|${game.state.release}|${game.state.major}|${!!game.state.challenge}|${game.state.project}|${game.state.unlocked.tests}`;
+  `${nextProjects(game.state).length}|${game.state.round}|${game.state.release}|${game.state.major}|${!!game.state.challenge}|${game.state.project}|${game.state.unlocked.tests}|${!!game.state.market.startedAt}|${game.state.roadmap.focus}`;
 
 /* ---------- dotfiles ---------- */
 
@@ -247,6 +271,11 @@ export function renderAuto(game: Game): string {
       )
         .map(([p, label]) => `<button class="chip2" data-forkpolicy="${p}" aria-pressed="${s.forkPolicy === p}">${s.forkPolicy === p ? '(•)' : '( )'} ${label}</button>`)
         .join('')}</div>`;
+    // The reserve sits under whichever of the two installers comes last among those unlocked: it holds for both.
+    if (open && (w.id === 'devdeps' || (w.id === 'deps' && !workflowUnlocked(s, 'devdeps'))))
+      trigger = `<div class="row2 wfopt"><span class="lbl">keep banked</span>${AUTOMATION.reserveOptions
+        .map((sec) => `<button class="chip2" data-reserve="${sec}" aria-pressed="${s.reserveS === sec}">${s.reserveS === sec ? '(•)' : '( )'} ${sec === 0 ? 'nothing' : `${sec / 60}m`}</button>`)
+        .join('')}</div><small class="wfnote">${hl('minutes of output the installers leave in the bank, for a hire or a refactor')}</small>`;
     const challenge = w.challenge ? CHALLENGES.find((c) => c.id === w.challenge) : undefined;
     const locked = challenge ? `unlocks when you clear challenge/${challenge.branch}` : `unlocks after ${w.releases} releases (${shipped} so far)`;
     return `<button class="opt" data-workflow="${w.id}" aria-pressed="${active}"${open ? '' : ' disabled'}><span class="box">[${active ? 'x' : ' '}]</span> <span class="h h-name">${w.file}</span> <small>${open ? hl(w.summary) : locked}</small></button>${trigger}`;
@@ -279,7 +308,7 @@ function rulesHtml(game: Game): string {
 }
 
 export const autoKey = (game: Game): string =>
-  `${releasesShipped(game.state)}|${WORKFLOWS.map((w) => `${+workflowUnlocked(game.state, w.id)}${+workflowOn(game.state, w.id)}`).join('')}|${game.state.autoShipAt}|${game.state.forkPolicy}|${game.state.round}|${ruleSlots(game.state)}|${game.state.rules.map((r) => `${r.when}${r.then}${+r.on}`).join(',')}`;
+  `${releasesShipped(game.state)}|${WORKFLOWS.map((w) => `${+workflowUnlocked(game.state, w.id)}${+workflowOn(game.state, w.id)}`).join('')}|${game.state.autoShipAt}|${game.state.reserveS}|${game.state.forkPolicy}|${game.state.round}|${ruleSlots(game.state)}|${game.state.rules.map((r) => `${r.when}${r.then}${+r.on}`).join(',')}`;
 
 export const autoHelp = (): string =>
   hl(`workflows are automation earned by shipping releases, and by clearing each challenge release once (they open with your first major version). each one can be switched off here. bugs and coffee are left to you and the team. from the ${ROUNDS[RULES.unlockRound]} round you can also write your own rules in ~/bin/rules: when something happens, run a script, refactor, ship, close issues or start a sprint.`);
@@ -288,8 +317,27 @@ export const autoHelp = (): string =>
 
 const stackName = (id: LanguageId): string => STACKS.find((x) => x.id === id)?.name ?? id;
 
+/** The plan for the quarter: three chips and a commit button while it is open, the plan in force once picked. */
+function planHtml(game: Game, picked: PlanId | null): string {
+  const s = game.state;
+  const c = s.corp;
+  if (!canPlan(s)) {
+    const def = c.plan ? findPlan(c.plan) : undefined;
+    return def ? `<div class="proj"><div class="cm">plan for q${c.quarter}</div><small><span class="okc">${esc(def.name)}</span> · ${hl(def.rule)}</small></div>` : '';
+  }
+  const def = picked ? findPlan(picked) : undefined;
+  const chips = PLANS.map((p) => `<button class="pj" role="radio" data-plan="${p.id}" aria-checked="${p.id === picked}">${esc(p.name)}</button>`).join('');
+  const cost = def ? planCost(s, def.id) : 0;
+  return `<div class="proj" role="radiogroup" aria-label="Plan for the quarter">
+    <div class="cm">plan for q${c.quarter} · one a quarter, not taken back</div>
+    <div class="pjs">${chips}</div>
+    <small>${def ? hl(`${def.blurb.toLowerCase()} · ${def.rule}`) : 'pick one, or run the quarter without a plan'}</small>
+    ${def ? `<button class="act plango" data-plan-go>commit: ${esc(def.name)}${cost > 0 ? ` · ${fmtMoney(cost)}` : ''}</button>` : ''}
+  </div>`;
+}
+
 /** After the IPO: the quarter in progress, the stock and the last few reports. */
-function earnings(game: Game): string {
+function earnings(game: Game, plan: PlanId | null): string {
   const s = game.state;
   const c = s.corp;
   const reports = c.reports.length
@@ -312,14 +360,16 @@ function earnings(game: Game): string {
         <div class="rules">${hl(`beat: the stock rises and +${Math.round(CORP.beatBonus * 100)}% output for good · miss: the stock falls · every beat in a row raises the bar`)}</div>
       </div>
     </div>
+    ${planHtml(game, plan)}
     <div class="mkt"><span class="k">cash</span><span data-q-cash></span><span class="k">beats</span><span data-q-beats></span></div>
     ${c.reports.length ? `<div class="grp"># stock</div>${stockChart(c.reports, c.stock)}` : ''}
     <div class="grp"># last quarters</div>${reports}`;
 }
 
-/** What the round panel remembers about founding again: the trait picked, and whether the button is armed. */
+/** What the round panel remembers about founding again: the trait and the industry picked, and whether the button is armed. */
 export interface FoundView {
   trait: FounderTraitId | null;
+  industry: IndustryId | null;
   armed: boolean;
 }
 
@@ -328,23 +378,28 @@ function foundHtml(game: Game, view: FoundView): string {
   const s = game.state;
   if (!canFound(s)) return '';
   const picked = FOUNDER_TRAITS.find((t) => t.id === view.trait);
+  const industry = INDUSTRIES.find((i) => i.id === view.industry);
+  const industries = INDUSTRIES.map((i) => `<button class="pj" role="radio" data-industry="${i.id}" aria-checked="${i.id === view.industry}">${esc(i.name.toLowerCase())}${s.founder.played.includes(i.id) ? '' : ' <small>new</small>'}</button>`).join('');
+  const ready = !!picked && !!industry;
   const chips = FOUNDER_TRAITS.map((t) => `<button class="pj" role="radio" data-trait="${t.id}" aria-checked="${t.id === view.trait}">${esc(t.name)}</button>`).join('');
   return `<div class="cmd gap"><span><span class="ps">$</span> ./found-a-new-startup.sh</span><span class="aside">exit ${s.founder.exits + 1}</span></div>
     <div class="pr fund"><div class="prh">
       <h3>Sell up and start again</h3>
-      <div class="rules">${hl(`the chart is yours: there is nothing left to buy. found a new company with x${FOUNDER.exitMul} output for good and one trait. you keep your trophies and the stats behind them, adopted rfcs, the workflows earned by shipping and every trait from before. everything the company was starts over.`)}</div>
+      <div class="rules">${hl(`the chart is yours: there is nothing left to buy. found a new company with x${FOUNDER.exitMul} output for good and one trait. you keep your trophies and the stats behind them, adopted rfcs, stack mastery, the workflows earned by shipping and every trait from before. everything the company was starts over, in the industry you pick, by that industry's rules.`)}</div>
     </div>
     <div class="proj" role="radiogroup" aria-label="Founder trait"><div class="cm">you start the next one as</div><div class="pjs">${chips}</div>
       <small>${picked ? hl(picked.rule) : 'pick a trait'}</small></div>
-    <button class="shipbtn${view.armed ? ' arm' : picked ? ' ready' : ''}" data-found${picked ? '' : ' disabled'}>${view.armed ? 'confirm: this company ends here. found the next one?' : picked ? `found a new startup as ${esc(picked.name)}` : 'pick a trait first'}</button></div>`;
+    <div class="proj" role="radiogroup" aria-label="Industry"><div class="cm">the next company makes</div><div class="pjs">${industries}</div>
+      <small>${industry ? hl(`${industry.blurb.toLowerCase()} · ${industry.rules.join(' · ')}`) : 'pick an industry'}</small></div>
+    <button class="shipbtn${view.armed ? ' arm' : ready ? ' ready' : ''}" data-found${ready ? '' : ' disabled'}>${view.armed ? 'confirm: this company ends here. found the next one?' : ready ? `found a ${esc(industry!.name.toLowerCase())} startup as ${esc(picked!.name)}` : 'pick a trait and an industry first'}</button></div>`;
 }
 
-export function renderRound(game: Game, stack: LanguageId | null = null, found: FoundView = { trait: null, armed: false }): string {
+export function renderRound(game: Game, stack: LanguageId | null = null, found: FoundView = { trait: null, industry: null, armed: false }, plan: PlanId | null = null): string {
   const s = game.state;
   const public_ = s.round >= FUNDING.maxRounds;
   let html = '';
   html += public_
-    ? earnings(game)
+    ? earnings(game, plan)
     : `<div class="cmd"><span><span class="ps">$</span> cat ~/cap-table.md</span><span class="aside">${roundName(s.round).toLowerCase()}</span></div>
     <div class="pr fund">
       <div class="prh">
@@ -364,15 +419,17 @@ export function renderRound(game: Game, stack: LanguageId | null = null, found: 
         <button class="buy star perkbuy" data-buyco="${p.id}"><span class="bq"></span><span class="bc"></span></button>
       </div>`;
   }
+  const ind = industryOf(s);
+  if (ind.id !== 'devtools') html += `<p class="caveat">${hl(`# ${ind.name.toLowerCase()}: ${ind.rules.join(' · ')}`)}</p>`;
   return html + foundHtml(game, found);
 }
 
-export const roundKey = (game: Game): string => `${game.state.round}|${fundingVisible(game.state)}|${game.state.corp.quarter}|${game.state.corp.reports.length}|${game.state.corp.monopolyAt > 0}`;
+export const roundKey = (game: Game): string => `${game.state.round}|${fundingVisible(game.state)}|${game.state.corp.quarter}|${game.state.corp.reports.length}|${game.state.corp.monopolyAt > 0}|${game.state.corp.plan}`;
 
 export const roundHelp = (game: Game): string =>
   game.state.round >= FUNDING.maxRounds
     ? hl(
-        `every ${CORP.quarterMinutes} minutes of play is a quarter (time away doesn't run the clock, but its revenue still comes in). each user brings in $${CORP.revenuePerUser} a quarter. the board's guidance is the last quarter's revenue (or the run rate, if higher) plus ${Math.round((CORP.growth - 1) * 100)}%, and ${Math.round(CORP.streakStep * 100)}% more for every beat in a row. a beat raises the stock and adds ${Math.round(CORP.beatBonus * 100)}% to all output for good; a miss only costs the stock. cash buys rivals in co/market, cheaper when the stock is high.`,
+        `every ${CORP.quarterMinutes} minutes of play is a quarter (time away doesn't run the clock, but its revenue still comes in). each user brings in $${CORP.revenuePerUser} a quarter. the board's guidance is the last quarter's revenue (or the run rate, if higher) plus ${Math.round((CORP.growth - 1) * 100)}%, and ${Math.round(CORP.streakStep * 100)}% more for every beat in a row; while users are still multiplying it expects ${Math.round(CORP.trendWeight * 100)}% of last quarter's growth to carry on instead (up to ${CORP.trendCap} times the run rate). once a quarter you can pick a plan: raise prices to make the number, pay for marketing, or buy back shares. a beat raises the stock and adds ${Math.round(CORP.beatBonus * 100)}% to all output for good; a miss only costs the stock. cash buys rivals in co/market, cheaper when the stock is high.`,
       )
     : hl(
         `a round resets stars, dotfiles, releases and packages. you keep the team, achievements, TODO bonuses and scripts, and get x${FUNDING.outputPerRound} output for good, equity for company perks, new packages, and a rewrite in the stack you pick: each has its own rules, for the whole run. rounds go seed, series a, b, c, then the ipo.`,

@@ -1,9 +1,10 @@
-import { ROLE_IDS, ROLES, TEAM, TRAITS, type RoleId } from '../../core/content';
+import { DEV_LEVELS, ROLE_IDS, ROLES, TEAM, TRAITS, type RoleId } from '../../core/content';
 import { teamSlots, traitMultiplier } from '../../core/economy';
 import type { Game } from '../../core/game';
-import { fmt } from '../../core/num';
+import { fmt, fmtDuration } from '../../core/num';
 import type { Developer } from '../../core/state';
-import { hireCost, teamFull } from '../../core/team';
+import { devLevel, devTitle, hireCost, promotionProgress, teamFull } from '../../core/team';
+import { autoInstalling } from '../../core/workflows';
 import { esc, setText } from '../dom';
 import { hl, tint } from '../hl';
 
@@ -48,7 +49,7 @@ function devRow(d: Developer, letGoArmed: boolean): string {
       <div class="memb"><button class="act danger" data-letgo="${d.id}">let go</button><button class="act" data-keep>keep</button></div>
     </div>`;
   return `<div class="mem">
-    <div><span class="nm">${esc(d.name)}</span> · ${trait.label.toLowerCase()}<small>${hl(roleEffect(d))}</small></div>
+    <div><span class="nm">${esc(d.name)}</span> · ${devTitle(d)} · ${trait.label.toLowerCase()}<small>${hl(roleEffect(d))}</small><small class="cm" data-dev-grow="${d.id}"></small></div>
     <label class="sel"><span class="vh">Role for ${esc(d.name)}</span><select data-role-of="${d.id}">
       ${ROLE_IDS.map((r) => `<option value="${r}"${d.role === r ? ' selected' : ''}>${ROLES[r].label}</option>`).join('')}
       <option value="letgo">let go…</option>
@@ -69,6 +70,7 @@ export function renderTeam(game: Game, letGoArmed: number | null): string {
       <small>${hl(trait.blurb)}</small>
       <div class="memb"><button class="go hire" data-hire><span>hire</span><b data-hire-cost></b></button><button class="act" data-pass>pass</button></div>
       <small class="dim" data-hire-note></small>
+      <button class="lnk" data-goto="auto" data-hire-reserve hidden>set a reserve in ship/auto ▸</button>
     </article>`;
   } else html += '<div class="ck dim" data-next-applicant></div>';
   if (s.team.length === 0) html += '<div class="ck dim">nobody yet. hire the first applicant, then give them a role.</div>';
@@ -78,7 +80,7 @@ export function renderTeam(game: Game, letGoArmed: number | null): string {
 
 /** What the `?` in team explains. */
 export const teamHelp = (): string =>
-  `<ul class="ach roles2">${ROLE_IDS.map((r) => `<li><span class="h h-name">${ROLES[r].label}</span> <small>· ${hl(ROLES[r].summary)} per developer</small></li>`).join('')}</ul><p>${hl('the team stays through every release, round and major version. traits multiply what a developer does in their role.')}</p>`;
+  `<ul class="ach roles2">${ROLE_IDS.map((r) => `<li><span class="h h-name">${ROLES[r].label}</span> <small>· ${hl(ROLES[r].summary)} per new hire</small></li>`).join('')}</ul><p>${hl(`the team stays through every release, round and major version. traits multiply what a developer does in their role, and so does seniority: everyone starts ${DEV_LEVELS[0]} and is promoted after ${TEAM.levelMinutes.join(', ')} minutes on the team (time away counts at ${Math.round(TEAM.awayRate * 100)}%), each promotion adding ${Math.round(TEAM.levelBonus * 100)}% to their work. hires cost lines: if a workflow installs your packages, keep a reserve in ship/auto.`)}</p>`;
 
 export function refreshTeam(game: Game, root: HTMLElement): void {
   const s = game.state;
@@ -91,7 +93,17 @@ export function refreshTeam(game: Game, root: HTMLElement): void {
     hire.disabled = !ok;
     hire.classList.toggle('ok', ok);
     setText(hire.querySelector('[data-hire-cost]'), fmt(cost));
-    setText(root.querySelector('[data-hire-note]'), full ? 'every seat is taken: let someone go first' : '');
+    // Lines are spent as they come once a workflow installs packages: say so, and point at the reserve.
+    const starved = !full && !ok && autoInstalling(s) && s.reserveS === 0;
+    setText(root.querySelector('[data-hire-note]'), full ? 'every seat is taken: let someone go first' : starved ? 'the installers spend lines as they come, so the bank never fills.' : '');
+    const link = root.querySelector<HTMLElement>('[data-hire-reserve]');
+    if (link) link.hidden = !starved;
+  }
+  for (const d of s.team) {
+    const el = root.querySelector(`[data-dev-grow="${d.id}"]`);
+    if (!el) continue;
+    const p = promotionProgress(d);
+    setText(el, p ? `${p.next} in ${fmtDuration(p.left)}` : 'as senior as it gets');
   }
   const next = root.querySelector('[data-next-applicant]');
   if (next) {
@@ -103,5 +115,5 @@ export function refreshTeam(game: Game, root: HTMLElement): void {
 /** Changes when the panel needs re-rendering. */
 export const teamKey = (game: Game): string => {
   const s = game.state;
-  return `${s.applicant?.id ?? '-'}|${s.team.map((d) => `${d.id}${d.role}`).join(',')}|${teamSlots(s)}`;
+  return `${s.applicant?.id ?? '-'}|${s.team.map((d) => `${d.id}${d.role}${devLevel(d)}`).join(',')}|${teamSlots(s)}`;
 };

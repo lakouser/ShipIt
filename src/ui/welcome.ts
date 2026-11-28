@@ -8,6 +8,8 @@ export interface WelcomeSummary {
   away?: { lines: Decimal; seconds: number; rate: number };
   /** Daily streak bonus, if this was the first session today. */
   streak?: { count: number; lines: Decimal; script: string | null };
+  /** Who was promoted while the player was away: "ada → senior". */
+  promotions?: string[];
   /** Pull requests waiting: their markup (buttons with data-pull) and what merging one does. */
   pulls?: { html: string; merge: (index: number) => void };
 }
@@ -43,9 +45,12 @@ export function playWelcome(summary: WelcomeSummary): Promise<void> {
     const streakHtml = summary.streak
       ? `<div class="mlog"><div><span class="tag tag-ok">${LOG_TAGS.ok}</span> ${hl(`day ${summary.streak.count} commit streak: +${fmt(summary.streak.lines)} lines${summary.streak.script ? `, ${summary.streak.script}` : ''}`)}</div></div>`
       : '';
+    const promotedHtml = summary.promotions?.length
+      ? `<div class="mlog"><div><span class="tag tag-ok">${LOG_TAGS.ok}</span> ${hl(`promoted while you were away: ${summary.promotions.join(', ')}`)}</div></div>`
+      : '';
     root.innerHTML = `<div class="mwin">
       <div class="mt"><span>welcome back</span><span>~/ship-it</span></div>
-      <div class="mbody">${awayHtml}${streakHtml}${summary.pulls ? `<div class="mpulls">${summary.pulls.html}</div>` : ''}<div class="mhint">${summary.pulls ? 'tap a pull request to merge it, or anywhere else to decide later (they wait in co/mail)' : 'press any key or tap to continue'}</div></div>
+      <div class="mbody">${awayHtml}${streakHtml}${promotedHtml}${summary.pulls ? `<div class="mpulls">${summary.pulls.html}</div>` : ''}<div class="mhint">${summary.pulls ? 'tap a pull request to merge it, or anywhere else to decide later (they wait in co/mail)' : 'press any key or tap to continue'}</div></div>
     </div>`;
     document.body.appendChild(root);
     root.focus({ preventScroll: true });

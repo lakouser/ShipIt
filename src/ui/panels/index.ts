@@ -1,4 +1,4 @@
-import type { ChallengeId, EffectId, ForkId, ForkPolicy, FounderTraitId, IncidentKind, LanguageId, ProjectId, RfcId, RoleId, RuleAction, RuleTrigger, SegmentId, ServiceId, WorkflowId } from '../../core/content';
+import type { ChallengeId, EffectId, ForkId, ForkPolicy, FounderTraitId, IncidentKind, IndustryId, LanguageId, PlanId, ProjectId, RfcId, RoleId, RuleAction, RuleTrigger, SegmentId, ServiceId, UpgradeKind, WorkflowId } from '../../core/content';
 import type { DevAction } from '../../core/dev';
 import type { Game, UnlockTab } from '../../core/game';
 import { forksPending } from '../../core/economy';
@@ -60,8 +60,8 @@ export interface PanelActions {
   copy(text: string): void;
   /** What the rubber duck says when tapped. */
   duck(): string;
-  /** Sells the company and founds the next one with this trait (after the true ending); the page reloads into it. */
-  found(trait: FounderTraitId): void;
+  /** Sells the company and founds the next one with this trait, in this industry (after the true ending); the page reloads into it. */
+  found(trait: FounderTraitId, industry: IndustryId): void;
   hapticsSupported: boolean;
   version: string;
 }
@@ -102,7 +102,11 @@ export class Panels {
   private openFork: string | null = null;
   private allProjects = false;
   private readonly infraView: InfraView = { slot: null };
-  private readonly foundView: FoundView = { trait: null, armed: false };
+  private readonly foundView: FoundView = { trait: null, industry: null, armed: false };
+  /** The plan picked for the quarter, before it is committed. */
+  private plan: PlanId | null = null;
+  /** Kinds of package shown in full although a workflow installs them. */
+  private readonly fullPkgs = new Set<UpgradeKind>();
   private foundTimer = 0;
   private rfcArmed = false;
   private rfcTimer = 0;
@@ -205,7 +209,7 @@ export class Panels {
     const helpHtml = help ? `<div class="help" role="note">${help}</div>` : '';
     const g = this.game;
     const body =
-      tab === 'upgrades' ? renderUpgrades(g, { openFork: this.openFork, help: this.help.has('upgrades') })
+      tab === 'upgrades' ? renderUpgrades(g, { openFork: this.openFork, help: this.help.has('upgrades'), full: this.fullPkgs })
       : tab === 'infra' ? renderInfra(g, this.infraView)
       : tab === 'rfcs' ? renderRfcs(g, this.rfcArmed)
       : tab === 'roadmap' ? renderRoadmap(g)
@@ -216,7 +220,7 @@ export class Panels {
       : tab === 'dotfiles' ? renderDotfiles(g)
       : tab === 'auto' ? renderAuto(g)
       : tab === 'major' ? renderMajor(g, this.armedAction, this.stack)
-      : tab === 'round' ? renderRound(g, this.stack, this.foundView)
+      : tab === 'round' ? renderRound(g, this.stack, this.foundView, this.plan)
       : tab === 'team' ? renderTeam(g, this.letGoArmed)
       : tab === 'mail' ? renderMail(g, this.mailView)
       : tab === 'issues' ? renderIssues(g)
@@ -302,7 +306,7 @@ export class Panels {
     const s = g.state;
     switch (tab) {
       case 'upgrades':
-        return visibilityKey(g);
+        return `${visibilityKey(g)}|${[...this.fullPkgs].join('')}`;
       case 'sprints':
         return sprintsKey(g);
       case 'todo':
@@ -324,7 +328,7 @@ export class Panels {
       case 'auto':
         return autoKey(g);
       case 'round':
-        return `${roundKey(g)}|${this.foundView.trait}|${this.foundView.armed}`;
+        return `${roundKey(g)}|${this.foundView.trait}|${this.foundView.industry}|${this.foundView.armed}|${this.plan}`;
       case 'team':
         return teamKey(g);
       case 'mail':
@@ -465,11 +469,30 @@ export class Panels {
       this.foundView.trait = d.trait as FounderTraitId;
       this.foundView.armed = false;
       this.render();
+    } else if (d.industry) {
+      this.foundView.industry = d.industry as IndustryId;
+      this.foundView.armed = false;
+      this.render();
+    } else if (d.plan) {
+      this.plan = this.plan === d.plan ? null : (d.plan as PlanId);
+      this.render();
+    } else if ('planGo' in d) {
+      const plan = this.plan;
+      this.plan = null;
+      if (plan && this.game.pickPlan(plan)) this.done();
+      else this.render();
+    } else if (d.reserve !== undefined) {
+      if (this.game.setReserve(Number(d.reserve))) this.done();
+    } else if (d.pkgsAll) {
+      const kind = d.pkgsAll as UpgradeKind;
+      if (this.fullPkgs.has(kind)) this.fullPkgs.delete(kind);
+      else this.fullPkgs.add(kind);
+      this.render();
     } else if ('found' in d) {
       window.clearTimeout(this.foundTimer);
-      if (this.foundView.armed && this.foundView.trait) {
+      if (this.foundView.armed && this.foundView.trait && this.foundView.industry) {
         this.foundView.armed = false;
-        this.actions.found(this.foundView.trait);
+        this.actions.found(this.foundView.trait, this.foundView.industry);
       } else {
         this.foundView.armed = true;
         this.foundTimer = window.setTimeout(() => {

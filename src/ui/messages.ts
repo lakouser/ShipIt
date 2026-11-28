@@ -1,4 +1,4 @@
-import { BOSSES, CHALLENGE, CORP, DEBT, EFFECTS, FOUNDER, FUNDING, MARKET, MILESTONE, ROLES, STACKS, TRAITS, packageName, type EffectId, type ForkDef, type LanguageId, type UpgradeKind } from '../core/content';
+import { BOSSES, CHALLENGE, CORP, DEBT, EFFECTS, FOUNDER, FUNDING, MARKET, MASTERY, MILESTONE, ROADMAP, ROLES, STACKS, TEAM, TRAITS, packageName, type EffectId, type ForkDef, type LanguageId, type UpgradeKind } from '../core/content';
 import { starBonus } from '../core/economy';
 import type { GameEvent } from '../core/game';
 import { mailDef } from '../core/mail';
@@ -147,7 +147,8 @@ export function describe(e: GameEvent): LogLine[] {
     case 'reviewed': {
       const n = e.news;
       const back = n.regained >= 1 ? `, ${fmt(n.regained)} came back` : n.lost >= 1 ? `, ${fmt(n.lost)} went to rivals` : '';
-      const lines: LogLine[] = [{ kind: 'ok', text: `reviews are in: ${n.review.toFixed(1)}★, +${fmt(n.newUsers)} users${back}` }];
+      const lines: LogLine[] = [{ kind: 'ok', text: `reviews are in: ${n.review.toFixed(1)}★, +${fmt(n.newUsers)} users${back}${n.fit ? ` (fits the roadmap: +${Math.round((ROADMAP.fitUsers - 1) * 100)}%)` : ''}` }];
+      if (n.award) lines.push({ kind: 'ok', text: `award: ${n.award}. ${n.critic.outlet} now rates this kind of app acclaimed` });
       for (const r of n.overtook) lines.push({ kind: 'ok', text: `overtook ${r.name} in the charts, found ${MARKET.overtakeScripts} scripts` });
       for (const h of n.headlines) lines.push({ kind: 'info', text: `${h.outlet}: ${h.text}` });
       return lines;
@@ -226,6 +227,16 @@ export function describe(e: GameEvent): LogLine[] {
       return [{ kind: 'ok', text: 'every rival is yours. the chart is a list of one' }];
     case 'founded':
       return [{ kind: 'ok', text: `a new company, founded as ${e.trait.name}: ${e.trait.rule}` }];
+    case 'devPromoted':
+      return [{ kind: 'ok', text: `${e.promotion.dev.name} was promoted to ${e.promotion.title}${e.away ? ' while you were away' : ''}: +${Math.round(TEAM.levelBonus * 100)}% in every role` }];
+    case 'mastery': {
+      const name = stackName(e.stack);
+      const lines: LogLine[] = [{ kind: 'ok', text: `${name} mastery ${e.level}/${MASTERY.levels.length}: +${Math.round(MASTERY.bonusPerLevel * 100)}% all output, for good` }];
+      if (e.perk) lines.push({ kind: 'info', text: `${name} taught you ${e.perk.name}: ${e.perk.rule} whenever you write in it` });
+      return lines;
+    }
+    case 'planPicked':
+      return [{ kind: 'cmd', text: `board approve --plan "${e.plan.name}" (${e.plan.rule})` }];
     default:
       return [];
   }

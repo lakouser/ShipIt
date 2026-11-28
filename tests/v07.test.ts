@@ -433,7 +433,7 @@ describe('founding again', () => {
     const base = testGame();
     expect(t.game.foundStartup('hacker')).toBe(true);
     const s = t.state;
-    expect(s.founder).toEqual({ exits: 1, traits: ['hacker'] });
+    expect(s.founder).toEqual({ exits: 1, traits: ['hacker'], industry: 'devtools', played: ['devtools'] });
     expect(s.achievements).toEqual(['hello', 'ship']);
     expect(s.stats.ships).toBe(40);
     expect(s.rfc.done).toEqual(['canary']);
@@ -452,10 +452,10 @@ describe('founding again', () => {
 
   it('survives a save and a reload', () => {
     const t = testGame((s) => {
-      s.founder = { exits: 2, traits: ['operator', 'storyteller'] };
+      s.founder = { exits: 2, traits: ['operator', 'storyteller'], industry: 'health', played: ['devtools', 'health'] };
     });
     const back = deserialize(serialize(t.state, t.now), t.now)!;
-    expect(back.founder).toEqual({ exits: 2, traits: ['operator', 'storyteller'] });
+    expect(back.founder).toEqual({ exits: 2, traits: ['operator', 'storyteller'], industry: 'health', played: ['devtools', 'health'] });
     expect(mods(back).starGain).toBeCloseTo(1.5);
     expect(mods(back).allMul).toBeCloseTo(FOUNDER.exitMul ** 2);
   });
@@ -476,7 +476,7 @@ describe('saves from before v0.7', () => {
     expect(back.roadmap.focus).toBeNull();
     expect(back.rfc).toEqual({ active: null, done: [] });
     expect(back.rules).toEqual([]);
-    expect(back.founder).toEqual({ exits: 0, traits: [] });
+    expect(back.founder).toEqual({ exits: 0, traits: [], industry: 'devtools', played: ['devtools'] });
     expect(back.market.history).toEqual([{ at: t.now, users: 1234 }]);
     expect(back.settings.stackTint).toBe(true);
     expect(back.settings.scanlines).toBe(false);

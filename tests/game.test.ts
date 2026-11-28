@@ -352,9 +352,9 @@ describe('ship', () => {
       s.shipped = shippedForStars(8);
     });
     r.state.thisRelease = linesForStars(r.state, 3);
-    expect(shipReady(r.state)).toBe(false);
+    expect(shipReady(r.state, r.now + 3_600_000)).toBe(false);
     r.state.thisRelease = linesForStars(r.state, 4);
-    expect(shipReady(r.state)).toBe(true);
+    expect(shipReady(r.state, r.now + 3_600_000)).toBe(true);
   });
 
   it('bootstrap.sh starts the next release with packages', () => {

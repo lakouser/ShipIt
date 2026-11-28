@@ -1,4 +1,4 @@
-import { AUTOMATION, BOSS_KINDS, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, EFFECTS, FORKS, FOUNDER_TRAITS, FUNDING, INFRA, ISSUES, LANGUAGES, MARKET, PATTERNS, PERKS, PROJECTS, PULLS, PULLS_DEFS, RFCS, RIVALS, ROLE_IDS, SEGMENT_IDS, SERVICES, SHIP, SKILLS, STACKS, STREAK, TESTS, TRAIT_IDS, UNLOCKS, WORKFLOWS, type ChallengeId, type EffectId, type ForkId, type FounderTraitId, type IssueKind, type LanguageId, type PatternId, type PullId, type RfcId, type SegmentId, type ServiceId, type WorkflowId } from './content';
+import { AUTOMATION, BOSS_KINDS, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, EFFECTS, FORKS, FOUNDER_TRAITS, FUNDING, INDUSTRIES, INFRA, ISSUES, LANGUAGES, MARKET, PATTERNS, PERKS, PLANS, PROJECTS, PULLS, PULLS_DEFS, RFCS, RIVALS, ROLE_IDS, SEGMENT_IDS, SERVICES, SHIP, SKILLS, STACKS, STREAK, TESTS, TRAIT_IDS, WORKFLOWS, type ChallengeId, type EffectId, type ForkId, type FounderTraitId, type IndustryId, type IssueKind, type LanguageId, type PatternId, type PlanId, type ProjectId, type PullId, type RfcId, type SegmentId, type ServiceId, type WorkflowId } from './content';
 import { mailDef } from './mail';
 import { MAN_PAGES } from './man';
 import { HISTORY } from './market';
@@ -43,7 +43,7 @@ import {
   type Ticket,
 } from './state';
 
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 export const SAVE_KEY = 'shipit.save';
 /** Prefix for exported save strings, so pasted text is recognisable. */
 export const EXPORT_PREFIX = 'SHIPIT:';
@@ -97,6 +97,14 @@ const MIGRATIONS: Record<number, (save: Raw) => Raw> = {
     const acquired = m && Array.isArray(m.acquired) ? m.acquired : [];
     const corp = isObj(save.corp) && RIVALS.every((r) => acquired.includes(r.id)) ? { ...save.corp, monopolyAt: Math.max(1, num(save.savedAt)) } : save.corp;
     return { ...save, v: 6, market: m ? { ...m, history } : save.market, corp };
+  },
+  // v6 → v7: the build, a reserve for deps.yml, plans for the quarter, stack mastery, a team that grows, industries and
+  // the critics. Mastery starts from what the save can show: the releases of this run count for the stack it is in.
+  // Mail and the team now wait for the first ship; a save that already had them keeps them.
+  6: (save) => {
+    const stack = typeof save.stack === 'string' ? save.stack : 'ts';
+    const here = Math.max(0, int(save.release, 1) - 1);
+    return { ...save, v: 7, mastery: here > 0 ? { [stack]: here } : {} };
   },
 };
 
@@ -243,7 +251,29 @@ function market(x: unknown, savedAt: number): MarketState {
           .map((h) => ({ at: num(h.at), users: Math.max(0, num(h.users)) }))
           .slice(-HISTORY.kept)
       : [],
+    rep: reputation(x.rep),
+    awards: PROJECT_IDS.filter((id) => Array.isArray(x.awards) && x.awards.includes(id)),
   };
+}
+
+const PROJECT_IDS: readonly ProjectId[] = PROJECTS.map((p) => p.id);
+
+/** Each kind of project's name with its critics: reviews counted, and a score between 1 and 5. */
+function reputation(x: unknown): MarketState['rep'] {
+  const out: MarketState['rep'] = {};
+  if (!isObj(x)) return out;
+  for (const id of PROJECT_IDS) {
+    const r = x[id];
+    if (isObj(r) && int(r.n) > 0) out[id] = { n: int(r.n), score: Math.max(1, Math.min(5, num(r.score, 3))) };
+  }
+  return out;
+}
+
+/** Releases shipped in each stack. */
+function masteryCounts(x: unknown): Partial<Record<LanguageId, number>> {
+  const out: Partial<Record<LanguageId, number>> = {};
+  if (isObj(x)) for (const id of STACK_IDS) if (int(x[id]) > 0) out[id] = int(x[id]);
+  return out;
 }
 
 function quarterReport(x: unknown): QuarterReport | null {
@@ -271,6 +301,8 @@ function corp(x: unknown): CorpState {
     hearingRetryAt: Math.max(0, num(x.hearingRetryAt)),
     monopolyAt: Math.max(0, num(x.monopolyAt)),
     monopolySeen: x.monopolySeen === true,
+    plan: PLANS.some((p) => p.id === x.plan) ? (x.plan as PlanId) : null,
+    startRate: Math.max(0, num(x.startRate)),
   };
 }
 
@@ -335,7 +367,11 @@ function rules(x: unknown): Rule[] {
 function founder(x: unknown): FounderState {
   if (!isObj(x)) return newFounder();
   const traits = Array.isArray(x.traits) ? x.traits.filter((id): id is FounderTraitId => FOUNDER_TRAITS.some((t) => t.id === id)).slice(0, 99) : [];
-  return { exits: Math.max(0, Math.min(99, int(x.exits))), traits };
+  const isIndustry = (id: unknown): id is IndustryId => INDUSTRIES.some((i) => i.id === id);
+  const industry = isIndustry(x.industry) ? x.industry : 'devtools';
+  const played = uniqueStrings<IndustryId>(x.played, isIndustry);
+  if (!played.includes(industry)) played.push(industry);
+  return { exits: Math.max(0, Math.min(99, int(x.exits))), traits, industry, played };
 }
 
 const ISSUE_KINDS: readonly IssueKind[] = ['bug', 'feature', 'support'];
@@ -404,7 +440,7 @@ function forks(x: unknown): Record<string, ForkId[]> {
 
 function developer(x: unknown): Developer | null {
   if (!isObj(x) || typeof x.name !== 'string') return null;
-  return { id: int(x.id), name: x.name.slice(0, 16), trait: oneOf(x.trait, TRAIT_IDS, 'generalist'), role: oneOf(x.role, ROLE_IDS, 'features'), face: Math.max(0, int(x.face)) };
+  return { id: int(x.id), name: x.name.slice(0, 16), trait: oneOf(x.trait, TRAIT_IDS, 'generalist'), role: oneOf(x.role, ROLE_IDS, 'features'), face: Math.max(0, int(x.face)), xp: Math.max(0, num(x.xp)) };
 }
 
 function mailItem(x: unknown): MailItem | null {
@@ -478,9 +514,11 @@ export function deserialize(text: string, now: number): GameState | null {
     workflows: workflowFlags(raw.workflows),
     autoShipAt: oneOf(raw.autoShipAt, AUTOMATION.shipAtOptions, AUTOMATION.shipAtDefault),
     forkPolicy: oneOf(raw.forkPolicy, ['major', 'alt'] as const, 'alt'),
+    reserveS: oneOf(raw.reserveS, AUTOMATION.reserveOptions, 0),
     preferredProject: PROJECTS.some((p) => p.id === raw.preferredProject) ? (raw.preferredProject as GameState['project']) : null,
     stack: oneOf(raw.stack, STACK_IDS, 'ts'),
     stacksUsed: uniqueStrings(raw.stacksUsed, (id) => (STACK_IDS as string[]).includes(id)),
+    mastery: masteryCounts(raw.mastery),
     testBudget: oneOf(raw.testBudget, TESTS.budgets, 0),
     tests: dec(raw.tests, base.tests),
     written: dec(raw.written, base.written),
@@ -514,8 +552,8 @@ export function deserialize(text: string, now: number): GameState | null {
       sprints: unlocked.sprints === true,
       todo: unlocked.todo === true,
       ship: unlocked.ship === true,
-      team: unlocked.team === true || lifetime.gte(UNLOCKS.teamAtLifetime),
-      mail: unlocked.mail === true || lifetime.gte(UNLOCKS.mailAtLifetime),
+      team: unlocked.team === true,
+      mail: unlocked.mail === true,
       major: unlocked.major === true,
       market: unlocked.market === true,
       tests: unlocked.tests === true,

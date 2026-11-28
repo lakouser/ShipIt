@@ -1,4 +1,4 @@
-import { CHALLENGE, COMPANY_VALUES, PERK_VALUES, PROJECTS, RFC, SHIP, type ChallengeId, type ProjectDef, type ProjectId } from './content';
+import { BUILD, CHALLENGE, COMPANY_VALUES, PERK_VALUES, PROJECTS, RFC, SHIP, type ChallengeId, type ProjectDef, type ProjectId } from './content';
 import { coverage, resetCoverage } from './coverage';
 import { companyLevel, projectOf } from './economy';
 import { challengeLevel, mods } from './mods';
@@ -58,6 +58,26 @@ export function starsPerMinute(s: GameState, now: number): number {
   return minutes > 0 ? starsAvailable(s) / minutes : 0;
 }
 
+/* ---------- the build ---------- */
+
+/**
+ * Seconds a release's build takes: BUILD.baseS, plus BUILD.perMajorS for every major version cut, up to BUILD.maxS.
+ * A challenge release takes CHALLENGE.buildMul times as long.
+ */
+export const buildSeconds = (s: GameState): number => Math.min(BUILD.maxS, BUILD.baseS + BUILD.perMajorS * s.major) * (s.challenge ? CHALLENGE.buildMul : 1);
+
+/** Seconds until this release's build passes (0 once it has, or for a release that began before releases were timed). */
+export function buildLeft(s: GameState, now: number): number {
+  const elapsed = releaseSeconds(s, now);
+  return elapsed === null ? 0 : Math.max(0, buildSeconds(s) - elapsed);
+}
+
+/** True once the build has passed: until then the release can't merge, however many stars it would pay. */
+export const buildPassed = (s: GameState, now: number): boolean => buildLeft(s, now) <= 0;
+
+/** True when the release can merge right now: it pays at least a star and its build has passed. */
+export const canShip = (s: GameState, now: number): boolean => starsAvailable(s) >= 1 && buildPassed(s, now);
+
 /** How much shipping now would grow stars (0.5 = +50%); Infinity for the first stars of a run. */
 export function shipGain(s: GameState): number {
   const n = starsAvailable(s);
@@ -65,8 +85,8 @@ export function shipGain(s: GameState): number {
   return s.stars > 0 ? n / s.stars : Infinity;
 }
 
-/** The ship panel's rule of thumb: a release is ready once it would grow stars by SHIP.readyAt. */
-export const shipReady = (s: GameState): boolean => shipGain(s) >= SHIP.readyAt;
+/** The ship panel's rule of thumb: a release is ready once it would grow stars by SHIP.readyAt and its build has passed. */
+export const shipReady = (s: GameState, now: number): boolean => shipGain(s) >= SHIP.readyAt && buildPassed(s, now);
 
 /* ---------- versions ---------- */
 
@@ -114,7 +134,7 @@ export interface ShipResult {
 export function ship(s: GameState, now: number, rng: Rng, next: ProjectId = 'webapp'): ShipResult | null {
   const curve = starsAvailable(s);
   const project = nextProjects(s).find((p) => p.id === next);
-  if (curve < 1 || !project) return null;
+  if (curve < 1 || !project || !buildPassed(s, now)) return null;
   const bonus = milestoneBonus(s, curve);
   const stars = curve + bonus;
   const shippedProject = projectOf(s);
@@ -148,6 +168,8 @@ export function ship(s: GameState, now: number, rng: Rng, next: ProjectId = 'web
   s.stars += stars;
   s.stats.starsEarned += stars;
   s.stats.ships++;
+  // Every release teaches a little of the language it was written in.
+  s.mastery[s.stack] = (s.mastery[s.stack] ?? 0) + 1;
   s.release++;
   s.minor++;
   s.shipped = s.shipped.add(s.thisRelease);

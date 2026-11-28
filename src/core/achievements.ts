@@ -1,4 +1,6 @@
-import { BOSS_KINDS, CHALLENGE, CHALLENGES, DEBT, FUNDING, PATTERNS, PROJECTS, RFCS, RIVALS, SEGMENT_IDS, UPGRADES } from './content';
+import { BOSS_KINDS, CHALLENGE, CHALLENGES, DEBT, DEV_LEVELS, FUNDING, MASTERY, PATTERNS, PROJECTS, RFCS, RIVALS, SEGMENT_IDS, STACKS, UPGRADES } from './content';
+import { masteryLevel } from './mastery';
+import { devLevel } from './team';
 import { lastShippingWorkflow } from './workflows';
 import { isUpgradeAvailable, owned, teamSlots } from './economy';
 import { perSecond, perTap } from './economy';
@@ -153,8 +155,21 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   { id: 'backup', name: 'Backup strategy', description: 'Export your save', secret: true, unlocked: (s) => !!s.flags.exported },
   { id: 'quack', name: 'Rubber duck debugging', description: 'Talk to the duck 10 times', secret: true, unlocked: (s) => s.stats.duckPokes >= 10 },
   { id: 'grass', name: 'Touch grass', description: 'Come back after 2 hours away', secret: true, unlocked: (s) => !!s.flags.touchGrass },
+  // mastery, the team's ladder, the critics, plans and industries
+  { id: 'fluent', name: 'Fluent', description: 'Master a stack', unlocked: (s) => bestMastery(s) >= MASTERY.levels.length },
+  { id: 'rosetta', name: 'Rosetta stone', description: 'Reach mastery 2 in four stacks', unlocked: (s) => stacksAt(s, 2) >= 4 },
+  { id: 'promo10', name: 'Promotion cycle', description: 'See 10 promotions on the team', unlocked: (s) => s.stats.promotions >= 10 },
+  { id: 'principal', name: 'Top of the ladder', description: 'Have a principal on the team', unlocked: (s) => s.team.some((d) => devLevel(d) >= DEV_LEVELS.length - 1) },
+  { id: 'award', name: "Critics' choice", description: "Win a critics' award", unlocked: (s) => s.market.awards.length >= 1 },
+  { id: 'awards', name: 'Clean sweep', description: 'Win the award for every kind of project', unlocked: (s) => s.market.awards.length >= PROJECTS.length },
+  { id: 'fit10', name: 'Product-market fit', description: 'Ship 10 releases that suit the people the roadmap points at', unlocked: (s) => s.stats.fits >= 10 },
+  { id: 'plans8', name: 'Strategy offsite', description: 'Pick a plan for 8 quarters', unlocked: (s) => s.stats.plans >= 8 },
+  { id: 'serial', name: 'Serial founder', description: 'Found companies in three industries', unlocked: (s) => s.founder.played.length >= 3 },
   { id: 'cobol', name: 'Legacy code', description: 'Write a run in COBOL', secret: true, unlocked: (s) => s.stacksUsed.includes('cob') },
 ];
+
+const bestMastery = (s: GameState): number => Math.max(0, ...STACKS.map((st) => masteryLevel(s, st.id)));
+const stacksAt = (s: GameState, level: number): number => STACKS.filter((st) => masteryLevel(s, st.id) >= level).length;
 
 /** How far along a countable achievement is, as [done, needed], for the trophies list. */
 type Progress = (s: GameState) => [number, number];
@@ -192,6 +207,10 @@ export const ACHIEVEMENT_PROGRESS: Record<string, Progress> = {
   everyone: (s) => [SEGMENT_IDS.filter((id) => (s.roadmap.shipped[id] ?? 0) >= 1).length, SEGMENT_IDS.length],
   rfc6: (s) => [s.rfc.done.length, 6], rfcall: (s) => [s.rfc.done.length, RFCS.length],
   maintainer: stat('pullsMerged', 10), ifttt: stat('rulesFired', 25),
+  fluent: (s) => [bestMastery(s), MASTERY.levels.length], rosetta: (s) => [stacksAt(s, 2), 4],
+  promo10: stat('promotions', 10), principal: (s) => [Math.max(0, ...s.team.map(devLevel)), DEV_LEVELS.length - 1],
+  award: (s) => [s.market.awards.length, 1], awards: (s) => [s.market.awards.length, PROJECTS.length],
+  fit10: stat('fits', 10), plans8: stat('plans', 8), serial: (s) => [s.founder.played.length, 3],
 };
 
 /** Marks newly earned achievements on the state and returns them. */

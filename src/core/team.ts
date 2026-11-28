@@ -1,4 +1,4 @@
-import { ASSUMED_TAPS_PER_SECOND, DEV_NAMES, ROLE_IDS, TEAM, TRAIT_IDS, type RoleId } from './content';
+import { ASSUMED_TAPS_PER_SECOND, DEV_LEVELS, DEV_NAMES, ROLE_IDS, TEAM, TRAIT_IDS, type RoleId } from './content';
 import { teamSlots, typicalOutput } from './economy';
 import { Decimal } from './num';
 import type { Rng } from './rng';
@@ -10,7 +10,7 @@ const pick = <T>(items: readonly T[], rng: Rng): T => items[Math.floor(rng() * i
 function makeApplicant(s: GameState, rng: Rng): Developer {
   const taken = new Set(s.team.map((d) => d.name));
   const free = DEV_NAMES.filter((n) => !taken.has(n));
-  return { id: s.nextDevId++, name: pick(free.length ? free : DEV_NAMES, rng), trait: pick(TRAIT_IDS, rng), role: 'features', face: Math.floor(rng() * 8) };
+  return { id: s.nextDevId++, name: pick(free.length ? free : DEV_NAMES, rng), trait: pick(TRAIT_IDS, rng), role: 'features', face: Math.floor(rng() * 8), xp: 0 };
 }
 
 /** Brings in the next applicant when one is due. */
@@ -60,4 +60,46 @@ export function assignRole(s: GameState, id: number, role: RoleId): Developer | 
 export function letGo(s: GameState, id: number): Developer | null {
   const i = s.team.findIndex((d) => d.id === id);
   return i < 0 ? null : s.team.splice(i, 1)[0];
+}
+
+/* ---------- growing: tenure and promotions ---------- */
+
+/** A developer's level (0 = junior), from their time on the team. */
+export const devLevel = (d: Developer): number => TEAM.levelMinutes.filter((m) => d.xp >= m * 60).length;
+
+export const devTitle = (d: Developer): string => DEV_LEVELS[Math.min(devLevel(d), DEV_LEVELS.length - 1)];
+
+/** What a developer's level does to their work in any role. */
+export const levelMultiplier = (d: Developer): number => 1 + TEAM.levelBonus * devLevel(d);
+
+/** How far a developer is toward their next promotion (0–1) and the seconds of tenure still to go; null at the top. */
+export function promotionProgress(d: Developer): { progress: number; left: number; next: string } | null {
+  const level = devLevel(d);
+  const at = TEAM.levelMinutes[level];
+  if (at === undefined) return null;
+  const from = level > 0 ? TEAM.levelMinutes[level - 1] * 60 : 0;
+  return { progress: Math.max(0, Math.min(1, (d.xp - from) / (at * 60 - from))), left: Math.max(0, at * 60 - d.xp), next: DEV_LEVELS[level + 1] };
+}
+
+export interface Promotion {
+  dev: Developer;
+  /** The new level, and its title. */
+  level: number;
+  title: string;
+}
+
+/** Adds `seconds` of tenure to everyone on the team. Returns whoever was promoted (once each, at their new level). */
+export function growTeam(s: GameState, seconds: number): Promotion[] {
+  if (seconds <= 0 || s.team.length === 0) return [];
+  const promoted: Promotion[] = [];
+  for (const d of s.team) {
+    const before = devLevel(d);
+    d.xp += seconds;
+    const after = devLevel(d);
+    if (after > before) {
+      s.stats.promotions += after - before;
+      promoted.push({ dev: d, level: after, title: devTitle(d) });
+    }
+  }
+  return promoted;
 }

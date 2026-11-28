@@ -1,11 +1,11 @@
-import { BOSSES, FOUNDER_TRAITS, MILESTONE, RULES, TRAITS, type FounderTraitId } from '../core/content';
+import { BOSSES, FOUNDER_TRAITS, MASTERY, MILESTONE, RULES, TRAITS, type FounderTraitId, type IndustryId } from '../core/content';
 import { language } from '../core/economy';
 import { effectActive } from '../core/effects';
 import { standing } from '../core/market';
 import type { Game, GameEvent } from '../core/game';
 import { mailDef } from '../core/mail';
 import { clock, D, fmt, fmtMoney, fmtRate, setNotation, type Decimal } from '../core/num';
-import { foundStartup } from '../core/founder';
+import { foundStartup, industryOf } from '../core/founder';
 import { deserialize, exportSave, importSave, serialize } from '../core/save';
 import { currentVersion } from '../core/ship';
 import type { Platform } from '../platform';
@@ -20,7 +20,7 @@ import { Header } from './header';
 import { IncidentView } from './incidents';
 import { Keycap } from './keycap';
 import { playEndingSplash, playMajorSplash, playMergeSplash, playMonopolySplash, playRoundSplash } from './merge';
-import { describe, scriptFile, type LogKind } from './messages';
+import { describe, scriptFile, stackName, type LogKind } from './messages';
 import { groupOf, unlockPath } from './nav';
 import { Office } from './office';
 import { Panels } from './panels';
@@ -33,6 +33,8 @@ import { Workspace } from './workspace';
 
 declare const __APP_VERSION__: string;
 
+/** Where this device remembers that the panel has the editor's room. */
+const PANE_MAX_KEY = 'shipit.panemax';
 const TICK_MS = 200;
 const SAVE_MS = 5000;
 const TYPING_MS = 700;
@@ -82,6 +84,9 @@ export class App {
   private readonly office: Office;
   private readonly saver: Screensaver;
   private readonly ide = $('.ide');
+  private readonly root = $('.app');
+  /** The panel has the editor's room (phones only; remembered on this device). */
+  private paneMax = false;
   private readonly code = $('#code');
   private readonly keys = createKeySounds();
   private ghostBudget = 0;
@@ -119,7 +124,7 @@ export class App {
       hapticsSupported: platform.haptics.supported,
       version: `v${__APP_VERSION__}`,
       duck: () => this.workspace.pokeDuck(),
-      found: (trait) => this.found(trait),
+      found: (trait, industry) => this.found(trait, industry),
     });
     this.keycap = new Keycap(
       $<HTMLButtonElement>('#key'),
@@ -147,6 +152,32 @@ export class App {
     };
     window.addEventListener('pointerdown', woke, true);
     window.addEventListener('keydown', woke, true);
+    // The bar's ▴ gives the panel the editor's room. Storage can be missing (private mode, sandboxed frames).
+    try {
+      this.paneMax = localStorage.getItem(PANE_MAX_KEY) === '1';
+    } catch {
+      this.paneMax = false;
+    }
+    const toggle = $<HTMLButtonElement>('#paneMax');
+    toggle.addEventListener('click', () => {
+      this.paneMax = !this.paneMax;
+      try {
+        localStorage.setItem(PANE_MAX_KEY, this.paneMax ? '1' : '0');
+      } catch {
+        // Not remembered, then.
+      }
+      this.syncPaneMax();
+    });
+    this.syncPaneMax();
+  }
+
+  /** Shows the panel at full height, unless something in the editor needs the player: a boss or a merge conflict. */
+  private syncPaneMax(): void {
+    const s = this.game.state;
+    const toggle = $<HTMLButtonElement>('#paneMax');
+    toggle.setAttribute('aria-pressed', String(this.paneMax));
+    toggle.textContent = this.paneMax ? '▾' : '▴';
+    this.root.classList.toggle('panemax', this.paneMax && !s.boss && s.incident?.kind !== 'conflict');
   }
 
   /** Theme, motion and number format from settings. */
@@ -179,12 +210,12 @@ export class App {
   }
 
   /** Sells the company and loads the next one (after the true ending). */
-  private found(trait: FounderTraitId): void {
+  private found(trait: FounderTraitId, industry: IndustryId): void {
     const g = this.game;
     const now = g.now();
     // The new company is worked out on a copy: the game on screen only changes once its save is kept somewhere.
     const next = deserialize(serialize(g.state, now), now);
-    if (!next || !foundStartup(next, trait, now)) return;
+    if (!next || !foundStartup(next, trait, now, industry)) return;
     // Its progress starts from nothing, so it has to replace the old save on purpose (like an import), or the save
     // with the most progress would win the next load. The company left behind stays restorable from cfg.
     this.switchTo(serialize(next, now), 'found');
@@ -199,6 +230,7 @@ export class App {
     const summary: WelcomeSummary = {};
     g.on((e) => {
       if (e.type === 'offline' && !summary.away) summary.away = { lines: e.lines, seconds: e.seconds, rate: e.rate };
+      if (e.type === 'devPromoted' && e.away) (summary.promotions ??= []).push(`${e.promotion.dev.name} → ${e.promotion.title}`);
       if (e.type === 'checkIn' && !summary.streak) summary.streak = { count: e.checkIn.count, lines: e.checkIn.lines, script: e.checkIn.script ? scriptFile(e.checkIn.script) : null };
     });
     g.on((e) => this.onEvent(e));
@@ -210,7 +242,9 @@ export class App {
     // The first load of a company just founded: say what the founder brought.
     if (returning && s.founder.exits > 0 && s.lifetime.lte(0)) {
       const trait = FOUNDER_TRAITS.find((t) => t.id === s.founder.traits[s.founder.traits.length - 1]);
-      this.editor.log(`company ${s.founder.exits + 1}. you start as ${trait?.name ?? 'a founder'}${trait ? `: ${trait.rule}` : ''}. trophies, rfcs and workflows came with you`, 'ok');
+      this.editor.log(`company ${s.founder.exits + 1}. you start as ${trait?.name ?? 'a founder'}${trait ? `: ${trait.rule}` : ''}. trophies, rfcs, stack mastery and workflows came with you`, 'ok');
+      const industry = industryOf(s);
+      if (industry.id !== 'devtools') this.editor.log(`this one is a ${industry.name.toLowerCase()} company: ${industry.rules.join(', ')}`, 'info');
     }
     this.watchSaves(returning);
     if (returning) g.creditTimeAway((g.now() - s.savedAt) / 1000);
@@ -447,8 +481,21 @@ export class App {
         void playMajorSplash(e.result, this.game.state.xp).then(() => (this.dialogOpen = false));
         break;
       case 'reviewed':
-        if (e.news.overtook.length) this.feedback('reward');
+        if (e.news.overtook.length || e.news.award) this.feedback('reward');
+        if (e.news.award) this.events.push('star', 'award', `${e.news.award} · ${e.news.critic.outlet}`, 5200);
         if (tab === 'market') this.panels.render();
+        break;
+      case 'devPromoted':
+        if (!e.away) this.events.push('ok', 'promoted', `${e.promotion.dev.name} is now ${e.promotion.title}`, 4200);
+        if (tab === 'team') this.panels.render();
+        break;
+      case 'mastery':
+        this.feedback('reward');
+        this.events.push('star', 'mastery', `${stackName(e.stack).toLowerCase()} ${e.level}/${MASTERY.levels.length}${e.perk ? ` · ${e.perk.name}: ${e.perk.rule}` : ' · more output, for good'}`, 5200);
+        break;
+      case 'planPicked':
+        this.feedback('click');
+        this.panels.render();
         break;
       case 'skill':
       case 'challengeStarted':
@@ -541,6 +588,7 @@ export class App {
     // The editor stops taking code while a merge conflict or a boss fight has the player's attention.
     this.editor.frozen = this.incidents.showing === 'conflict' || this.boss.fighting;
     this.ide.classList.toggle('alert', s.incident?.kind === 'outage');
+    this.syncPaneMax();
     // The room's mood: what the light in the workspace is doing (see main.css).
     const mood = this.boss.fighting ? 'boss' : s.incident?.kind === 'outage' ? 'outage' : effectActive(s, 'coffee', this.game.now()) ? 'coffee' : this.game.flow >= 1 ? 'flow' : '';
     const html = document.documentElement;

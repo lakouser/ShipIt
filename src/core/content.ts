@@ -219,6 +219,18 @@ export const SHIP = {
   logSize: 10,
 };
 
+/**
+ * The build: a release can't merge until its build has passed, a fixed time after the release began (time away counts).
+ * A bigger codebase takes longer to build, so every major version cut adds to it. Without it, late releases shrink to
+ * a few seconds each and everything that happens during a release (sprints, tests, the milestone, a rival's launch)
+ * stops mattering.
+ */
+export const BUILD = {
+  baseS: 40,
+  perMajorS: 5,
+  maxS: 75,
+};
+
 export const MILESTONE = {
   /** A finished milestone makes the next ship pay this much more (at least the milestone's flat stars). */
   shipBonus: 0.25,
@@ -322,15 +334,17 @@ export interface ProjectDef {
   incidentGapMul?: number;
   bugGapMul?: number;
   bugRewardMul?: number;
+  /** Who this kind of app is for: the roadmap segment it suits (see FIT). */
+  audience: SegmentId;
 }
 
 export const PROJECTS: readonly ProjectDef[] = [
-  { id: 'webapp', name: 'Web app', dir: 'web-app', blurb: 'The usual.', rules: ['no special rules'], minRelease: 1 },
-  { id: 'cli', name: 'CLI tool', dir: 'cli-tool', blurb: 'One developer, one terminal.', rules: ['no automation', 'x2 per tap', '+25% stars'], minRelease: 2, autoMul: 0, tapMul: 2, starMul: 1.25 },
-  { id: 'enterprise', name: 'Enterprise suite', dir: 'enterprise-suite', blurb: 'Meetings about meetings.', rules: ['x3 automation', 'x0.6 per tap', 'packages cost 20% more'], minRelease: 2, autoMul: 3, tapMul: 0.6, costMul: 1.2 },
-  { id: 'game', name: 'Game engine', dir: 'game-engine', blurb: 'Crunch is a lifestyle.', rules: ['x3 sprint rewards', 'sprints are 25% shorter', '+25% stars'], minRelease: 3, sprintRewardMul: 3, sprintTimeMul: 0.75, starMul: 1.25 },
-  { id: 'startup', name: 'Startup MVP', dir: 'startup-mvp', blurb: 'Move fast, break things.', rules: ['x1.5 everything', 'tech debt builds three times as fast', 'incidents twice as often'], minRelease: 3, tapMul: 1.5, autoMul: 1.5, debtMul: 3, incidentGapMul: 0.5 },
-  { id: 'os', name: 'Operating system', dir: 'kernel', blurb: 'Everything is a file. Every file has bugs.', rules: ['bugs twice as often', 'x3 bug rewards', 'tech debt builds twice as fast', '+25% stars'], minRelease: 4, bugGapMul: 1 / 2, bugRewardMul: 3, debtMul: 2, starMul: 1.25 },
+  { id: 'webapp', name: 'Web app', dir: 'web-app', blurb: 'The usual.', rules: ['no special rules'], minRelease: 1, audience: 'fun' },
+  { id: 'cli', name: 'CLI tool', dir: 'cli-tool', blurb: 'One developer, one terminal.', rules: ['no automation', 'x2 per tap', '+25% stars'], minRelease: 2, audience: 'dev', autoMul: 0, tapMul: 2, starMul: 1.25 },
+  { id: 'enterprise', name: 'Enterprise suite', dir: 'enterprise-suite', blurb: 'Meetings about meetings.', rules: ['x3 automation', 'x0.6 per tap', 'packages cost 20% more'], minRelease: 2, audience: 'biz', autoMul: 3, tapMul: 0.6, costMul: 1.2 },
+  { id: 'game', name: 'Game engine', dir: 'game-engine', blurb: 'Crunch is a lifestyle.', rules: ['x3 sprint rewards', 'sprints are 25% shorter', '+25% stars'], minRelease: 3, audience: 'fun', sprintRewardMul: 3, sprintTimeMul: 0.75, starMul: 1.25 },
+  { id: 'startup', name: 'Startup MVP', dir: 'startup-mvp', blurb: 'Move fast, break things.', rules: ['x1.5 everything', 'tech debt builds three times as fast', 'incidents twice as often'], minRelease: 3, audience: 'biz', tapMul: 1.5, autoMul: 1.5, debtMul: 3, incidentGapMul: 0.5 },
+  { id: 'os', name: 'Operating system', dir: 'kernel', blurb: 'Everything is a file. Every file has bugs.', rules: ['bugs twice as often', 'x3 bug rewards', 'tech debt builds twice as fast', '+25% stars'], minRelease: 4, audience: 'dev', bugGapMul: 1 / 2, bugRewardMul: 3, debtMul: 2, starMul: 1.25 },
 ];
 
 /* ---------- the team ---------- */
@@ -338,11 +352,11 @@ export const PROJECTS: readonly ProjectDef[] = [
 export type RoleId = 'features' | 'sprints' | 'oncall' | 'bugs' | 'refactor';
 
 export const ROLES: Record<RoleId, { label: string; summary: string }> = {
-  features: { label: 'features', summary: '+10% automation' },
-  sprints: { label: 'sprints', summary: '+20% sprint rewards' },
-  oncall: { label: 'on-call', summary: 'outages and boss fights need 15% fewer taps' },
-  bugs: { label: 'bug duty', summary: 'squashes 20% of bugs for you, +15% bug rewards' },
-  refactor: { label: 'refactoring', summary: '-1.5 tech debt per minute' },
+  features: { label: 'features', summary: '+7% automation' },
+  sprints: { label: 'sprints', summary: '+14% sprint rewards' },
+  oncall: { label: 'on-call', summary: 'outages and boss fights need 10% fewer taps' },
+  bugs: { label: 'bug duty', summary: 'squashes 14% of bugs for you, +10% bug rewards' },
+  refactor: { label: 'refactoring', summary: '-1 tech debt per minute' },
 };
 export const ROLE_IDS = Object.keys(ROLES) as RoleId[];
 
@@ -359,7 +373,7 @@ export interface TraitDef {
 }
 
 export const TRAITS: Record<TraitId, TraitDef> = {
-  senior: { label: 'senior', blurb: 'x1.5 in any role', all: 1.5 },
+  senior: { label: 'veteran', blurb: 'x1.5 in any role', all: 1.5 },
   tenx: { label: '10x', blurb: 'x2 in any role, +1 tech debt per minute', all: 2, debtPerMinute: 1 },
   tester: { label: 'tester', blurb: 'x2.5 on bug duty', all: 1, roles: { bugs: 2.5 } },
   sre: { label: 'sre', blurb: 'x2.5 on-call', all: 1, roles: { oncall: 2.5 } },
@@ -380,15 +394,26 @@ export const TEAM = {
   hireSeconds: 90,
   hireStep: 0.5,
   minHire: 5_000,
-  /** Effect of one developer (times their trait) in each role. */
-  featuresAuto: 0.1,
-  sprintReward: 0.2,
-  oncallTaps: 0.15,
+  /** Effect of one new hire (times their trait) in each role; promotions raise it (see levelBonus). */
+  featuresAuto: 0.07,
+  sprintReward: 0.14,
+  oncallTaps: 0.1,
   oncallCap: 0.6,
-  bugAuto: 0.2,
-  bugReward: 0.15,
-  refactorPerMinute: 1.5,
+  bugAuto: 0.14,
+  bugReward: 0.1,
+  refactorPerMinute: 1,
+  /**
+   * Developers grow with time on the team: minutes of tenure for each promotion. Time away counts at awayRate
+   * (up to the offline cap), so the team is a little more senior every time you come back.
+   */
+  levelMinutes: [15, 45, 120, 300] as readonly number[],
+  /** Each promotion adds this to what a developer does in any role (a principal does twice a junior's work). */
+  levelBonus: 0.25,
+  awayRate: 0.5,
 };
+
+/** The ladder a developer climbs, one title per level. */
+export const DEV_LEVELS: readonly string[] = ['junior', 'mid-level', 'senior', 'staff', 'principal'];
 
 /* ---------- boss fights ---------- */
 
@@ -565,6 +590,9 @@ export const UNLOCKS = {
   shipAtRelease: 200_000,
   mailAtLifetime: MAIL.unlockAtLifetime,
   teamAtLifetime: TEAM.unlockAtLifetime,
+  /** Mail and the team wait for the first release to ship, so the first minutes are packages, sprints and TODO.md. */
+  mailAfterShips: 1,
+  teamAfterShips: 1,
 };
 
 /* ---------- workflows: automation earned by shipping ---------- */
@@ -607,6 +635,11 @@ export const AUTOMATION = {
   /** Choices for release.yml: ship once a release would grow stars by this fraction. */
   shipAtOptions: [0.5, 0.75, 1, 2] as readonly number[],
   shipAtDefault: 0.75,
+  /**
+   * deps.yml and dev-deps.yml can leave this many seconds of typical output in the bank (0: spend everything), so there
+   * are lines for what is paid in lines: a hire, a refactor, an answer in the mail.
+   */
+  reserveOptions: [0, 120, 300, 600] as readonly number[],
 };
 
 /* ---------- career: titles by stars earned over the whole game ---------- */
@@ -659,6 +692,8 @@ export interface Mods {
   churnMul: number;
   /** Multiplies the new users a release brings. */
   usersMul: number;
+  /** Multiplies revenue per user once the company is public. */
+  revenueMul: number;
 }
 
 export interface SkillDef {
@@ -715,6 +750,8 @@ export const CHALLENGE = {
   goalStep: 0.1,
   /** Challenges can start once this run's star curve (before bonuses) reaches this, so they can't be done on an empty codebase. */
   minCurve: 20,
+  /** A challenge release's build takes this many times as long: the restriction has to be lived with for a few minutes, however strong the player is. */
+  buildMul: 3,
   /** A challenge can be cleared this many times. The first clear pays its reward and a workflow... */
   maxLevel: 5,
   /** ...and each clear after that adds this share of the reward again (level 5: twice the first clear's reward). */
@@ -850,6 +887,42 @@ export const CORP = {
   acquireBonus: 0.25,
   /** Quarterly reports kept. */
   reportsKept: 8,
+  /**
+   * The board also reads the trend: it expects this share of last quarter's growth to carry on through the next one
+   * (when that comes to more than the usual target), so a company that is still exploding isn't handed a number it
+   * beats a hundred times over, and one whose growth has just stalled is.
+   */
+  trendWeight: 0.7,
+  /** ...but never more than this many times the run rate it closed on, however wild the last quarter was. */
+  trendCap: 4,
+  /** A rival is never priced as if it were smaller than this share of your own users: small ones cost real money too. */
+  minTargetShare: 0.03,
+};
+
+/** The plan for the quarter: one per quarter, picked any time before it closes, and not taken back. */
+export type PlanId = 'pricing' | 'marketing' | 'buyback';
+
+export interface PlanDef {
+  id: PlanId;
+  name: string;
+  blurb: string;
+  rule: string;
+}
+
+export const PLANS: readonly PlanDef[] = [
+  { id: 'pricing', name: 'raise prices', blurb: 'Make the quarter.', rule: 'x1.3 revenue for the rest of the quarter · users drift twice as fast · -20% new users from releases' },
+  { id: 'marketing', name: 'marketing push', blurb: 'Buy growth.', rule: 'costs 30% of your cash · +60% new users from releases this quarter' },
+  { id: 'buyback', name: 'share buyback', blurb: 'Prop up the stock.', rule: 'costs 30% of your cash · the stock rises 15% now, so every rival gets cheaper' },
+];
+
+export const PLAN = {
+  pricingRevenue: 1.3,
+  pricingChurn: 2,
+  pricingUsers: 0.8,
+  marketingCash: 0.3,
+  marketingUsers: 1.6,
+  buybackCash: 0.3,
+  buybackStock: 1.15,
 };
 
 /* ---------- the architecture board: docker-compose.yml ---------- */
@@ -965,6 +1038,8 @@ export const ROADMAP = {
   bizRevenue: 1,
   funTap: 0.5,
   funUsers: 1,
+  /** Product-market fit: a release whose project suits the segment the roadmap points at brings this many times the new users. */
+  fitUsers: 1.25,
 };
 
 /* ---------- RFCs: long research on a real clock ---------- */
@@ -997,8 +1072,8 @@ export const RFCS: readonly RfcDef[] = [
 export const RFC = {
   /** RFCs open once this many releases have shipped in all. */
   unlockShips: 5,
-  /** Hours of real time (playing or away) the nth RFC takes: the first is quick, the later ones are a day's wait. */
-  hours: [1, 2, 4, 6, 8] as readonly number[],
+  /** Hours of real time (playing or away) the nth RFC takes: the first two fit in a sitting, the later ones are a day's wait. */
+  hours: [0.25, 0.5, 1, 2, 4, 6, 8] as readonly number[],
   monorepoGrowth: 1.145,
   canaryKeep: 0.1,
   critMultiplier: 8,
@@ -1109,9 +1184,190 @@ export const FOUNDER_TRAITS: readonly FounderTraitDef[] = [
   { id: 'bootstrapper', name: 'the bootstrapper', rule: 'packages cost 30% less', mods: { costMul: 0.7 } },
 ];
 
+/** What the next company makes. Each industry plays by its own rules for the whole life of that company. */
+export type IndustryId = 'devtools' | 'fintech' | 'games' | 'ai' | 'health';
+
+export interface IndustryDef {
+  id: IndustryId;
+  name: string;
+  blurb: string;
+  rules: string[];
+  mods: Partial<Mods>;
+}
+
+export const INDUSTRIES: readonly IndustryDef[] = [
+  { id: 'devtools', name: 'Developer tools', blurb: 'Tools for people like you.', rules: ['no special rules'], mods: {} },
+  {
+    id: 'fintech', name: 'Fintech', blurb: 'Move money. Do not break things.',
+    rules: ['compliance: a release under 30% test coverage loses a star in its review', 'x2 revenue once public', '+25% stars from shipping'],
+    mods: { revenueMul: 2, starGain: 1.25 },
+  },
+  {
+    id: 'games', name: 'Game studio', blurb: 'Hits pay for everything. Nothing else does.',
+    rules: ['x3 new users from a release', 'users drift three times as fast', 'x2 sprint rewards', 'tech debt builds 50% faster'],
+    mods: { usersMul: 3, churnMul: 3, sprintReward: 2, debtMul: 1.5 },
+  },
+  {
+    id: 'ai', name: 'AI lab', blurb: 'The model writes the code. The GPUs cost extra.',
+    rules: ['x4 automation', 'x0.5 per tap', 'packages cost three times as much'],
+    mods: { autoMul: 4, tapMul: 0.5, costMul: 3 },
+  },
+  {
+    id: 'health', name: 'Health tech', blurb: 'Nobody switches doctors. Nobody forgives a bug.',
+    rules: ['users drift half as fast', 'x3 bug rewards', 'tech debt builds twice as fast'],
+    mods: { churnMul: 0.5, bugReward: 3, debtMul: 2 },
+  },
+];
+
+export const INDUSTRY = {
+  /** Fintech: the coverage a release needs to pass compliance, and what its review loses without it. */
+  complianceCoverage: 0.3,
+  compliancePenalty: 1,
+};
+
 export const FOUNDER = {
   /** Each company sold multiplies all output at the next one. */
   exitMul: 2,
   /** After a lost hearing, the regulators take this long to hear the deal again. */
   hearingRetryMs: 5 * 60_000,
+};
+
+/* ---------- stack mastery: what a language teaches you ---------- */
+
+export interface MasteryPerk {
+  /** The mastery level that teaches it. */
+  level: number;
+  name: string;
+  rule: string;
+  mods: Partial<Mods>;
+}
+
+export const MASTERY = {
+  /** Releases shipped in a stack for each level of mastery in it. */
+  levels: [3, 10, 25, 50, 100] as readonly number[],
+  /** Every level, in any stack, adds this to all output for good: five stacks at level 2 beat one at level 5. */
+  bonusPerLevel: 0.05,
+};
+
+/** What each stack teaches at levels 1, 3 and 5. These only apply to runs written in that stack. */
+export const MASTERY_PERKS: Record<LanguageId, readonly MasteryPerk[]> = {
+  ts: [
+    { level: 1, name: 'strict mode', rule: 'x1.1 all output', mods: { allMul: 1.1 } },
+    { level: 3, name: 'type inference', rule: 'packages cost 10% less', mods: { costMul: 0.9 } },
+    { level: 5, name: 'no more any', rule: 'x1.2 all output', mods: { allMul: 1.2 } },
+  ],
+  py: [
+    { level: 1, name: 'virtualenvs', rule: 'tech debt builds 20% slower', mods: { debtMul: 0.8 } },
+    { level: 3, name: 'list comprehensions', rule: 'x1.2 per tap', mods: { tapMul: 1.2 } },
+    { level: 5, name: 'batteries included', rule: 'packages cost 15% less', mods: { costMul: 0.85 } },
+  ],
+  go: [
+    { level: 1, name: 'goroutines', rule: 'x1.2 automation', mods: { autoMul: 1.2 } },
+    { level: 3, name: 'gofmt', rule: 'tech debt builds 25% slower', mods: { debtMul: 0.75 } },
+    { level: 5, name: 'one static binary', rule: 'x1.33 per tap (the typing penalty is gone)', mods: { tapMul: 4 / 3 } },
+  ],
+  rs: [
+    { level: 1, name: 'clippy', rule: '+5% critical tap chance', mods: { critAdd: 0.05 } },
+    { level: 3, name: 'cargo', rule: 'packages cost 20% less (the premium is gone)', mods: { costMul: 0.8 } },
+    { level: 5, name: 'zero-cost abstractions', rule: 'x1.25 all output', mods: { allMul: 1.25 } },
+  ],
+  hs: [
+    { level: 1, name: 'monads, finally', rule: 'x1.33 per tap', mods: { tapMul: 4 / 3 } },
+    { level: 3, name: 'property tests', rule: 'test coverage counts x1.5 more', mods: { coverageMul: 1.5 } },
+    { level: 5, name: 'if it compiles', rule: '+25% stars from shipping', mods: { starGain: 1.25 } },
+  ],
+  cob: [
+    { level: 1, name: 'copybooks', rule: 'x2 per tap', mods: { tapMul: 2 } },
+    { level: 3, name: 'the mainframe', rule: 'x1.5 automation', mods: { autoMul: 1.5 } },
+    { level: 5, name: 'too big to fail', rule: 'users drift half as fast again', mods: { churnMul: 0.5 } },
+  ],
+};
+
+/* ---------- the critics: who reviews each kind of app, and what a name is worth ---------- */
+
+/** How a review reads: a rave (4.5★+), good (3.5+), mixed (2.5+) or a pan. */
+export type ReviewBand = 'rave' | 'good' | 'mixed' | 'pan';
+
+export interface CriticDef {
+  /** The outlet that covers this kind of app. */
+  outlet: string;
+  /** What its readers are, for the release panel. */
+  readers: string;
+  /** Review lines by band; {app} is the app's name, {v} the version. */
+  lines: Record<ReviewBand, readonly string[]>;
+  /** The prize this kind of app wins, once, when its name with these critics reaches acclaimed. */
+  award: string;
+}
+
+/** Every kind of project has its own press. A game is not reviewed by the people who review an ERP. */
+export const CRITICS: Record<ProjectId, CriticDef> = {
+  webapp: {
+    outlet: 'Launch Hunt', readers: 'early adopters', award: 'Product of the Day',
+    lines: {
+      rave: ['{app} {v} is #1 today, and it earned it', '{app} {v}: signed up in ten seconds, stayed all afternoon', 'The {app} {v} landing page does not lie, for once'],
+      good: ['{app} {v}: clean, quick, upvoted', '{app} {v} does one thing and the thing works', 'Solid launch for {app} {v}; the comments are kind'],
+      mixed: ['{app} {v}: nice gradient, where is the product?', '{app} {v} is fine. So are the other forty today', '{app} {v} asks for an email before showing anything'],
+      pan: ['{app} {v}: the cookie banner is the best feature', '{app} {v} 404s on its own pricing page', 'Maker of {app} {v} replies to every comment. It does not help'],
+    },
+  },
+  cli: {
+    outlet: 'The Terminal Tribune', readers: 'people with opinions about shells', award: 'Front Page, Three Days Running',
+    lines: {
+      rave: ['{app} {v}: one binary, no config, instant. Finally', '{app} {v} replaced four scripts and an alias I was ashamed of', 'The {app} {v} man page is a joy. We read all of it'],
+      good: ['{app} {v}: sensible flags, fast start', '{app} {v} pipes well and exits 0', '{app} {v} respects NO_COLOR. Respect returned'],
+      mixed: ['{app} {v}: good tool, 300 dependencies', '{app} {v} works, but why does it phone home?', '{app} {v} has --help and -h and they disagree'],
+      pan: ['{app} {v} segfaults on --version', '{app} {v}: rewritten in what? Why?', '{app} {v} wants sudo to print the date'],
+    },
+  },
+  enterprise: {
+    outlet: 'CIO Quarterly', readers: 'procurement', award: 'Leader, Upper-Right Quadrant',
+    lines: {
+      rave: ['{app} {v} moves into the leaders quadrant', '{app} {v}: the rollout finished early. Nobody knows what to do', 'Analysts call {app} {v} "a platform". They mean it kindly'],
+      good: ['{app} {v} passes the security questionnaire on the first try', '{app} {v}: strong roadmap, stronger slide deck', '{app} {v} integrates with everything you regret buying'],
+      mixed: ['{app} {v}: capable, once the consultants leave', '{app} {v} requires a steering committee', '{app} {v} is a visionary. Visionaries ship late'],
+      pan: ['{app} {v}: the training course has a training course', '{app} {v} slips to a niche player', 'Buyers of {app} {v} form a support group'],
+    },
+  },
+  game: {
+    outlet: 'Polygon Count', readers: 'players', award: 'Engine of the Year',
+    lines: {
+      rave: ['{app} {v}: 10/10, it has a little something for everyone', '{app} {v} holds 60 frames with the whole map on fire', 'Built on {app} {v}: three of this month\'s best games'],
+      good: ['{app} {v}: 8/10, the physics finally behave', '{app} {v} loads fast and looks better than it should', '{app} {v} makes a small team look like a big one'],
+      mixed: ['{app} {v}: 6/10, wait for the patch', '{app} {v} is ambitious. The frame rate is not', '{app} {v}: great trailer'],
+      pan: ['{app} {v}: 3/10, the horse is inside the wall again', '{app} {v} shipped the debug menu and little else', 'Refunds for games on {app} {v} set a record'],
+    },
+  },
+  startup: {
+    outlet: 'Disrupt Daily', readers: 'investors', award: 'Startup to Watch',
+    lines: {
+      rave: ['{app} {v} is growing faster than its own servers', '{app} {v}: the rare demo that is also the product', 'Everyone at the conference had {app} {v} open'],
+      good: ['{app} {v} finds its market', '{app} {v}: scrappy, fast, oddly profitable', '{app} {v} ships weekly and it shows'],
+      mixed: ['{app} {v} pivots again', '{app} {v}: Uber for something, apparently', '{app} {v} has a waitlist for the waitlist'],
+      pan: ['{app} {v}: a solution, still looking', '{app} {v} burns bright, mostly burns', 'Founders of {app} {v} "excited for what is next"'],
+    },
+  },
+  os: {
+    outlet: 'the kernel mailing list', readers: 'maintainers', award: 'Merged Without Comment',
+    lines: {
+      rave: ['Re: {app} {v}: applied, thanks', 'Re: {app} {v}: this is how you write a scheduler', 'Re: {app} {v}: no notes. I checked twice'],
+      good: ['Re: {app} {v}: looks sane, queued for next', 'Re: {app} {v}: boots on my laptop and the fan is quiet', 'Re: {app} {v}: fine, but fix your whitespace'],
+      mixed: ['Re: {app} {v}: why is this in the kernel?', 'Re: {app} {v}: NAK until someone explains the locking', 'Re: {app} {v}: works, breaks suspend, as is tradition'],
+      pan: ['Re: {app} {v}: NAK. NAK. NAK', 'Re: {app} {v}: this broke userspace. We do not break userspace', 'Re: {app} {v}: I have read it and I need a walk'],
+    },
+  },
+};
+
+/** A name for each kind of app, from the reviews its releases have had. */
+export type ReputationTier = 'unknown' | 'panned' | 'mixed' | 'respected' | 'acclaimed';
+
+export const REPUTATION = {
+  /** Reviews of one kind of app before it has a name at all. */
+  minReviews: 3,
+  /** The standing score moves this far toward each new review. */
+  weight: 0.3,
+  respectedAt: 3.5,
+  acclaimedAt: 4.5,
+  pannedBelow: 2.5,
+  /** What a name does to the new users a release of that kind brings. */
+  users: { unknown: 1, panned: 0.85, mixed: 1, respected: 1.15, acclaimed: 1.3 } as Record<ReputationTier, number>,
 };

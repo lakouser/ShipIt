@@ -11,11 +11,13 @@ import {
   CRIT,
   FLOW,
   FOUNDER,
+  MASTERY_PERKS,
   OFFLINE,
   PERK_VALUES,
   RFC,
   RIVALS,
   RULES,
+  TEAM,
   TESTS,
   UNLOCKS,
   type BossKind,
@@ -30,9 +32,13 @@ import {
   type FounderTraitDef,
   type FounderTraitId,
   type IncidentKind,
+  type IndustryId,
   type IssueKind,
   type LanguageId,
+  type MasteryPerk,
   type PerkDef,
+  type PlanDef,
+  type PlanId,
   type ProjectId,
   type RfcDef,
   type RfcId,
@@ -62,6 +68,8 @@ import { answerMail, markRead, updateMail, type MailAnswer } from './mail';
 import { abandonChallenge, buySkill, cutMajor, majorTabUnlocked, startChallenge, type MajorResult } from './major';
 import { addQuietTime, headline, marketOnMajor, marketOnRaise, marketOnShip, renameApp, reviewScore, startReleaseCounters, updateMarket, type MarketNews, type ShipNews } from './market';
 import { readMan } from './man';
+import { masteryLevel } from './mastery';
+import { pickPlan } from './plans';
 import type { Decimal } from './num';
 import { buyPerk, perkEffect } from './perks';
 import { mergePull, openPulls, type PullResult } from './pulls';
@@ -70,12 +78,12 @@ import { rfcDone, rfcHours, rfcsReady, startRfc, updateRfc, withdrawRfc } from '
 import type { Rng } from './rng';
 import { roadmapReady, setFocus } from './roadmap';
 import { addRule, removeRule, setRule, triggerStates } from './rules';
-import { nextProjects, ship, shipGain, starsAvailable, starsPerMinute, type ShipResult } from './ship';
+import { buildPassed, canShip, nextProjects, ship, shipGain, starsPerMinute, type ShipResult } from './ship';
 import { makeBacklog, refreshBacklog, requiredTapRate, resolveSprint, startSprint } from './sprints';
 import type { ActiveSprint, Boss, Developer, GameState, Headline, Incident, MailItem, Milestone, PullsState, Quest, QuarterReport, Rule, SprintResult } from './state';
 import { checkIn, dayKey, type CheckIn } from './streak';
-import { assignRole, hire, letGo, passApplicant, updateApplicant } from './team';
-import { autoDotfiles, autoForks, autoInstall, autoRunScripts, releasesShipped, setForkPolicy, workflowForChallenge, workflowOn, workflowsUnlockedBetween } from './workflows';
+import { assignRole, growTeam, hire, letGo, passApplicant, updateApplicant, type Promotion } from './team';
+import { autoDotfiles, autoForks, autoInstall, autoRunScripts, releasesShipped, setForkPolicy, setReserve, workflowForChallenge, workflowOn, workflowsUnlockedBetween } from './workflows';
 
 export type UnlockTab = 'sprints' | 'todo' | 'ship' | 'team' | 'mail' | 'major' | 'market' | 'tests' | 'issues' | 'infra' | 'roadmap' | 'rfcs';
 export type IncidentOutcome = 'caught' | 'fixed' | 'resolved' | 'wrong' | 'missed';
@@ -144,7 +152,10 @@ export type GameEvent =
   | { type: 'hearing'; rival: RivalDef }
   | { type: 'hearingLost'; rival: RivalDef }
   | { type: 'monopoly' }
-  | { type: 'founded'; trait: FounderTraitDef; exits: number };
+  | { type: 'founded'; trait: FounderTraitDef; exits: number }
+  | { type: 'devPromoted'; promotion: Promotion; away: boolean }
+  | { type: 'mastery'; stack: LanguageId; level: number; perk: MasteryPerk | null }
+  | { type: 'planPicked'; plan: PlanDef };
 
 export interface GameOptions {
   clock?: () => number;
@@ -443,6 +454,18 @@ export class Game {
     setForkPolicy(this.state, policy);
   }
 
+  /** deps.yml and dev-deps.yml: seconds of output to leave in the bank (one of AUTOMATION.reserveOptions). */
+  setReserve(seconds: number): boolean {
+    return setReserve(this.state, seconds);
+  }
+
+  /** Picks the plan for the quarter in progress (after the IPO; one per quarter). */
+  pickPlan(id: PlanId): boolean {
+    const plan = pickPlan(this.state, id);
+    if (plan) this.emit({ type: 'planPicked', plan });
+    return !!plan;
+  }
+
   /** The share of written code that goes to tests (one of TESTS.budgets). */
   setTestBudget(budget: number): boolean {
     return setTestBudget(this.state, budget);
@@ -486,9 +509,9 @@ export class Game {
     this.state.corp.monopolySeen = true;
   }
 
-  /** Sells the company and founds a new one with a trait (after the true ending). The UI reloads into it. */
-  foundStartup(trait: FounderTraitId): boolean {
-    const def = foundStartup(this.state, trait, this.clock());
+  /** Sells the company and founds a new one with a trait, in an industry (after the true ending). The UI reloads into it. */
+  foundStartup(trait: FounderTraitId, industry: IndustryId = 'devtools'): boolean {
+    const def = foundStartup(this.state, trait, this.clock(), industry);
     if (!def) return false;
     this.ruleWas = null;
     this.flow = 0;
@@ -614,16 +637,21 @@ export class Game {
     const shippedBefore = releasesShipped(s);
     const gain = shipGain(s);
     const review = reviewScore(s, gain);
+    const stack = s.stack;
+    const fluency = masteryLevel(s, stack);
     const result = ship(s, now, this.rng, next);
     if (!result) return null;
     if (auto) s.stats.autoShips++;
     else s.preferredProject = next;
-    const news = marketOnShip(s, now, this.rng, review, result.releaseLines, result.version, gain < 0.1);
+    const news = marketOnShip(s, now, this.rng, review, result.releaseLines, result.version, gain < 0.1, result.shipped.id);
     // Feature requests closed during the release went into its review.
     s.issues.reviewBoost = 0;
     startReleaseCounters(s);
     this.emit({ type: 'shipped', result, totalStars: s.stars, auto });
     this.emit({ type: 'reviewed', news });
+    // The release may have taught the next thing its language has to teach.
+    const level = masteryLevel(s, stack);
+    if (level > fluency) this.emit({ type: 'mastery', stack, level, perk: MASTERY_PERKS[stack].find((p) => p.level === level) ?? null });
     const title = careerLevel(s.stats.starsEarned);
     if (title > titleBefore) this.emit({ type: 'promoted', title: CAREER[title].title });
     for (const workflow of workflowsUnlockedBetween(shippedBefore, releasesShipped(s))) this.emit({ type: 'workflowUnlocked', workflow });
@@ -662,6 +690,8 @@ export class Game {
     if (awaySeconds >= 2 * 3600) s.flags.touchGrass = true;
     addQuietTime(s, Math.max(0, awaySeconds), true);
     creditCorpAway(s, seconds, rate);
+    // The team kept working, and some of them were due a promotion.
+    for (const promotion of growTeam(s, seconds * TEAM.awayRate)) this.emit({ type: 'devPromoted', promotion, away: true });
     // Contributors were busy too.
     const pulls = openPulls(s, awaySeconds, this.clock(), this.rng);
     if (pulls) this.emit({ type: 'pulls', pulls });
@@ -715,6 +745,7 @@ export class Game {
     } else if (dt > 0) {
       writeLines(s, perSecond(s, now).mul(dt));
       addQuietTime(s, dt, false);
+      for (const promotion of growTeam(s, dt)) this.emit({ type: 'devPromoted', promotion, away: false });
       // The quarter clock runs on play time.
       const report = tickCorp(s, now, dt);
       if (report) this.emit({ type: 'quarter', report, headline: this.quarterHeadline(report) });
@@ -762,7 +793,7 @@ export class Game {
     const adopted = updateRfc(s, now);
     if (adopted) this.emit({ type: 'rfcAdopted', rfc: adopted });
 
-    const installed = autoInstall(s);
+    const installed = autoInstall(s, now);
     if (installed.count > 0) this.emit({ type: 'autoInstalled', ...installed });
     const forked = autoForks(s);
     if (forked > 0) this.emit({ type: 'autoForked', count: forked });
@@ -784,7 +815,7 @@ export class Game {
     if (milestone) this.emit({ type: 'milestoneDone', milestone });
     for (const news of updateMarket(s, now, this.rng, canSpawn)) this.emit({ type: 'market', news });
     s.releasePeak = Math.max(s.releasePeak, starsPerMinute(s, now));
-    if (workflowOn(s, 'release') && shipGain(s) >= s.autoShipAt) this.autoShip();
+    if (workflowOn(s, 'release') && shipGain(s) >= s.autoShipAt && buildPassed(s, now)) this.autoShip();
     this.runRules(now);
 
     const hour = new Date(now).getHours();
@@ -804,8 +835,9 @@ export class Game {
     if (!u.sprints && s.lifetime.gte(UNLOCKS.sprintsAtLifetime)) unlock('sprints');
     if (!u.todo && s.lifetime.gte(UNLOCKS.todoAtLifetime)) unlock('todo');
     if (!u.ship && (s.thisRelease.gte(UNLOCKS.shipAtRelease) || s.stars > 0 || s.round > 0)) unlock('ship');
-    if (!u.mail && s.lifetime.gte(UNLOCKS.mailAtLifetime)) unlock('mail');
-    if (!u.team && s.lifetime.gte(UNLOCKS.teamAtLifetime)) unlock('team');
+    // Mail and the team wait for the first ship: the first minutes belong to packages, sprints and TODO.md.
+    if (!u.mail && s.stats.ships >= UNLOCKS.mailAfterShips && s.lifetime.gte(UNLOCKS.mailAtLifetime)) unlock('mail');
+    if (!u.team && s.stats.ships >= UNLOCKS.teamAfterShips && s.lifetime.gte(UNLOCKS.teamAtLifetime)) unlock('team');
     if (!u.market && s.market.startedAt > 0) unlock('market');
     if (!u.major && majorTabUnlocked(s)) unlock('major');
     if (!u.tests && s.stats.ships >= TESTS.unlockShips) unlock('tests');
@@ -855,7 +887,7 @@ export class Game {
       case 'triage':
         return !!this.triage(true);
       case 'ship':
-        if (starsAvailable(s) < 1) return false;
+        if (!canShip(s, now)) return false;
         this.autoShip();
         return true;
       case 'standup': {

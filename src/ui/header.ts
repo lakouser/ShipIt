@@ -8,7 +8,7 @@ import type { Game } from '../core/game';
 import { majorsUnlocked, starsForNextXp, xpAvailable } from '../core/major';
 import { churnShare, standing, usersNow } from '../core/market';
 import { clock, fmt, fmtRate } from '../core/num';
-import { currentVersion, linesForStars, shipGain, starsAvailable } from '../core/ship';
+import { buildLeft, currentVersion, linesForStars, shipGain, starsAvailable } from '../core/ship';
 import { languageExt, type LanguageId } from './codegen';
 import { tickerItems } from './charts';
 import { $, esc, setHtml, setText } from './dom';
@@ -160,6 +160,7 @@ export class Header {
     const gain = shipGain(s);
     const ready =
       !s.unlocked.ship || stars < 1 ? `<span class="cm">a release needs</span> ${tint('loc', fmt(linesForStars(s, 1)))} <span class="cm">lines</span>`
+      : buildLeft(s, now) > 0 ? `<span class="cm">build</span> ${tint('time', clock(buildLeft(s, now)))}${gain === Infinity ? '' : ` <span class="cm">·</span> ${tint('star', `+${pct(gain)} ★`)}`}`
       : gain >= SHIP.readyAt ? `<span class="okc">✓ ready to merge</span>${gain === Infinity ? '' : ` ${tint('star', `+${pct(gain)}`)}`}`
       : `${tint('star', `+${pct(gain)} ★`)} <span class="cm">· ready at</span> ${tint('loc', `+${pct(SHIP.readyAt)}`)}`;
     this.html('ready', el.goalReady, ready);

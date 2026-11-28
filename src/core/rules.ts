@@ -55,7 +55,7 @@ export function triggerStates(s: GameState, now: number, flow: number): Record<R
     boss: s.boss?.phase === 'fight',
     outage: s.incident?.kind === 'outage',
     launch: !!s.market.launch,
-    ready: shipReady(s),
+    ready: shipReady(s, now),
     debt: s.debt >= RULES.debtAt,
     issues: s.issues.open.length >= RULES.issuesAt,
     quarter: s.corp.ipoAt > 0 && quarterLeft(s) <= RULES.quarterLeftS,

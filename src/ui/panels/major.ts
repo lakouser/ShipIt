@@ -83,7 +83,7 @@ function challengeList(game: Game, armed: string | null): string {
     </div>`;
   }).join('');
   const note = challengeReady(s)
-    ? `# starting one restarts the current release. the goal: about twice the lines shipped so far this run, in that one release (more for each clear). meet it and ship for the reward; shipping short just ends it. each can be cleared ${CHALLENGE.maxLevel} times.`
+    ? `# starting one restarts the current release. the goal: about twice the lines shipped so far this run, in that one release (more for each clear). its build takes ${CHALLENGE.buildMul} times as long, so the restriction is lived with for a few minutes. meet the goal and ship for the reward; shipping short just ends it. each can be cleared ${CHALLENGE.maxLevel} times.`
     : `# ship ${fmt(linesForChallenges())} lines this run to open challenges (${fmt(s.shipped)} so far): they need a codebase worth restricting.`;
   return `${head}<p class="caveat">${hl(note)}</p><div class="chals">${rows}</div>`;
 }

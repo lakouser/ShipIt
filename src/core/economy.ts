@@ -36,8 +36,9 @@ export const projectOf = (s: GameState): ProjectDef => PROJECTS.find((p) => p.id
 
 export const companyLevel = (s: GameState, id: string): number => s.company[id] ?? 0;
 
-/** How strongly a developer works in a role (their trait's multiplier). */
-export const traitMultiplier = (d: Developer, role: RoleId): number => TRAITS[d.trait].roles?.[role] ?? TRAITS[d.trait].all;
+/** How strongly a developer works in a role: their trait's multiplier, times what their seniority adds. */
+export const traitMultiplier = (d: Developer, role: RoleId): number =>
+  (TRAITS[d.trait].roles?.[role] ?? TRAITS[d.trait].all) * (1 + TEAM.levelBonus * TEAM.levelMinutes.filter((m) => (d.xp ?? 0) >= m * 60).length);
 
 /** The team's combined strength in a role. */
 export const roleStrength = (s: GameState, role: RoleId): number => s.team.reduce((sum, d) => sum + (d.role === role ? traitMultiplier(d, role) : 0), 0);

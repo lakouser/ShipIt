@@ -161,7 +161,7 @@ export function tabBadge(game: Game, tab: Tab, seen: Seen): Badge | null {
       return count(s.quests.filter((q) => !seen.quests.has(questKey(q))).length);
     case 'ship':
       if (!s.unlocked.ship) return null;
-      return shipReady(s) ? { text: '✓', kind: 'ok' } : { text: `${Math.floor(nextStarProgress(s) * 100)}%`, kind: 'prog' };
+      return shipReady(s, now) ? { text: '✓', kind: 'ok' } : { text: `${Math.floor(nextStarProgress(s) * 100)}%`, kind: 'prog' };
     case 'dotfiles': {
       const n = PERKS.filter((p) => perkStatus(s, p) === 'affordable').length;
       return n > 0 ? { text: String(n), kind: 'star' } : null;

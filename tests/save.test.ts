@@ -71,7 +71,7 @@ describe('saves', () => {
     const back = deserialize(JSON.stringify(v2), 0)!;
     expect(back.forks).toEqual({ kb: ['major', 'major'], intern: ['major'] });
     expect(back.owned).toEqual({ kb: 60, duck: 24, intern: 25 });
-    expect(SAVE_VERSION).toBe(6);
+    expect(SAVE_VERSION).toBe(7);
   });
 
   it('exports and imports as a single line', () => {
@@ -97,7 +97,7 @@ describe('saves', () => {
     s.release = 4;
     s.owned = { kb: 30 };
     s.forks = { kb: ['major'] };
-    s.team = [{ id: 1, name: 'Ada', trait: 'generalist', role: 'features', face: 0 }];
+    s.team = [{ id: 1, name: 'Ada', trait: 'generalist', role: 'features', face: 0, xp: 0 }];
     s.debt = 24;
     s.settings.tab = 'team';
     const back = deserialize(serialize(s, 1234), 5000)!;

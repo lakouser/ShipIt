@@ -1,4 +1,4 @@
-import { AUTOMATION, BUGS, INCIDENTS, INFRA, MARKET, type BossKind, type ChallengeId, type EffectId, type ForkId, type ForkPolicy, type FounderTraitId, type IssueKind, type LanguageId, type PatternId, type ProjectId, type PullId, type RfcId, type RoleId, type RuleAction, type RuleTrigger, type SegmentId, type ServiceId, type TraitId, type WorkflowId } from './content';
+import { AUTOMATION, BUGS, INCIDENTS, INFRA, MARKET, type BossKind, type ChallengeId, type EffectId, type ForkId, type ForkPolicy, type FounderTraitId, type IndustryId, type IssueKind, type LanguageId, type PatternId, type PlanId, type ProjectId, type PullId, type RfcId, type RoleId, type RuleAction, type RuleTrigger, type SegmentId, type ServiceId, type TraitId, type WorkflowId } from './content';
 import { D, type Decimal } from './num';
 
 export type BuyAmount = 1 | 10 | 'max';
@@ -117,6 +117,10 @@ export interface MarketState {
   acquired: string[];
   /** Users over time, oldest first, for the chart in co/market: a sample every few minutes of play. */
   history: { at: number; users: number }[];
+  /** The app's name for each kind of project: how many of its releases were reviewed, and where its standing score sits. */
+  rep: Partial<Record<ProjectId, { n: number; score: number }>>;
+  /** Kinds of project whose name has reached acclaimed (each wins its critics' award once). */
+  awards: ProjectId[];
 }
 
 /** A quarter's results. */
@@ -160,6 +164,10 @@ export interface CorpState {
   monopolyAt: number;
   /** Set once the true ending has been shown. */
   monopolySeen: boolean;
+  /** The plan picked for the quarter in progress (null until one is). */
+  plan: PlanId | null;
+  /** What the users at the start of this quarter would have brought in over a whole one: the board reads the trend from it. */
+  startRate: number;
 }
 
 /** The architecture board. Slots hold services; `live` is what runs, `draft` is what the player is arranging. */
@@ -206,6 +214,9 @@ export interface FounderState {
   /** Companies taken all the way to a monopoly. */
   exits: number;
   traits: FounderTraitId[];
+  /** What this company makes (the first is always developer tools), and every industry the founder has worked in. */
+  industry: IndustryId;
+  played: IndustryId[];
 }
 
 /** Issues users filed and nobody has closed yet, and what closing them has done. */
@@ -237,6 +248,8 @@ export interface Developer {
   role: RoleId;
   /** Which of the portrait variants to draw. */
   face: number;
+  /** Seconds on the team (time away counts in part): promotions come with tenure. */
+  xp: number;
 }
 
 export interface Boss {
@@ -306,6 +319,11 @@ export interface Stats {
   headlines: number;
   pullsMerged: number;
   rulesFired: number;
+  /** Promotions on the team, and plans picked for a quarter. */
+  promotions: number;
+  plans: number;
+  /** Releases that suited the people the roadmap pointed at. */
+  fits: number;
 }
 
 export interface Settings {
@@ -373,11 +391,15 @@ export interface GameState {
   autoShipAt: number;
   /** forks.yml picks this upgrade. */
   forkPolicy: ForkPolicy;
+  /** deps.yml and dev-deps.yml leave this many seconds of typical output in the bank (one of AUTOMATION.reserveOptions). */
+  reserveS: number;
   /** The project last picked by hand (null before any): release.yml ships as it when it's on offer. */
   preferredProject: ProjectId | null;
   /** The language this run is written in, and the ones it has been written in. */
   stack: LanguageId;
   stacksUsed: LanguageId[];
+  /** Releases shipped in each stack, over the whole game and every company: mastery levels come from it. */
+  mastery: Partial<Record<LanguageId, number>>;
   /** Share of written code that goes to tests (TESTS.budgets), and this release's test and code lines. */
   testBudget: number;
   tests: Decimal;
@@ -457,16 +479,17 @@ export const newStats = (): Stats => ({
   refactors: 0, forksChosen: 0, hires: 0, bossesBeaten: 0, bossesFailed: 0, mailAnswered: 0, duckPokes: 0,
   ships: 0, starsEarned: 0, autoShips: 0, majors: 0, challenges: 0, steals: 0, fiveStars: 0,
   testsCaught: 0, issuesClosed: 0, acquisitions: 0, deploys: 0, headlines: 0, pullsMerged: 0, rulesFired: 0,
+  promotions: 0, plans: 0, fits: 0,
 });
 
 export const newMarket = (): MarketState => ({
   appName: MARKET.defaultName, users: 0, quietMinutes: 0, peak: 0, lastUpdateAt: 0, startedAt: 0, reviews: [], absorbed: {}, passed: [], rank: 0,
-  staleNoticed: false, launch: null, nextLaunchAt: 0, press: [], base: { sprints: 0, bugs: 0, escaped: 0, incidents: 0 }, acquired: [], history: [],
+  staleNoticed: false, launch: null, nextLaunchAt: 0, press: [], base: { sprints: 0, bugs: 0, escaped: 0, incidents: 0 }, acquired: [], history: [], rep: {}, awards: [],
 });
 
 export const newCorp = (): CorpState => ({
   ipoAt: 0, endingSeen: false, quarter: 0, elapsed: 0, revenue: 0, guidance: 0, cash: 0, stock: 100, beats: 0, streak: 0, reports: [],
-  hearing: null, hearingRetryAt: 0, monopolyAt: 0, monopolySeen: false,
+  hearing: null, hearingRetryAt: 0, monopolyAt: 0, monopolySeen: false, plan: null, startRate: 0,
 });
 
 const emptyBoard = (): (ServiceId | null)[] => Array.from({ length: INFRA.maxSlots }, () => null);
@@ -477,7 +500,7 @@ export const newRoadmap = (): RoadmapState => ({ shares: { dev: 0, biz: 0, fun: 
 
 export const newRfc = (): RfcState => ({ active: null, done: [] });
 
-export const newFounder = (): FounderState => ({ exits: 0, traits: [] });
+export const newFounder = (): FounderState => ({ exits: 0, traits: [], industry: 'devtools', played: ['devtools'] });
 
 export const newIssues = (): IssueState => ({ open: [], nextAt: 0, reviewBoost: 0 });
 
@@ -514,9 +537,11 @@ export function newGame(now: number): GameState {
     workflows: {},
     autoShipAt: AUTOMATION.shipAtDefault,
     forkPolicy: 'alt',
+    reserveS: 0,
     preferredProject: null,
     stack: 'ts',
     stacksUsed: ['ts'],
+    mastery: {},
     testBudget: 0,
     tests: D(0),
     written: D(0),

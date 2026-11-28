@@ -1,5 +1,6 @@
 import { AUTOMATION, ASSUMED_TAPS_PER_SECOND, PERKS, UPGRADES, WORKFLOWS, type EffectDef, type EffectId, type ForkPolicy, type PerkDef, type UpgradeKind, type WorkflowDef, type WorkflowId } from './content';
-import { buy, chooseFork, costOf, forkOptions, isUpgradeVisible, upgradesWithForks, type Purchase } from './economy';
+import { buy, chooseFork, costOf, forkOptions, isUpgradeVisible, typicalOutput, upgradesWithForks, type Purchase } from './economy';
+import { D, type Decimal } from './num';
 import { effectActive, runScript } from './effects';
 import { challengeLevel } from './mods';
 import { buyPerk, perkCost, perkLevel, perkStatus } from './perks';
@@ -65,9 +66,10 @@ export function autoDotfiles(s: GameState): { perk: PerkDef; level: number }[] {
 /**
  * deps.yml and dev-deps.yml: install the best-value affordable package, one copy at a time,
  * up to AUTOMATION.installsPerTick. Typing output is valued at the sprint planner's assumed tap rate.
- * Returns the purchases that made a fork due; the rest happen quietly.
+ * Returns the purchases that made a fork due; the rest happen quietly. With a reserve set, they only spend what is
+ * banked above it.
  */
-export function autoInstall(s: GameState): { count: number; forks: Purchase[] } {
+export function autoInstall(s: GameState, now: number): { count: number; forks: Purchase[] } {
   const kinds = new Set<UpgradeKind>();
   if (workflowOn(s, 'deps')) kinds.add('auto');
   if (workflowOn(s, 'devdeps')) kinds.add('tap');
@@ -75,11 +77,13 @@ export function autoInstall(s: GameState): { count: number; forks: Purchase[] } 
   let count = 0;
   if (kinds.size === 0) return { count, forks };
   for (; count < AUTOMATION.installsPerTick; count++) {
+    // Read again after every purchase: the reserve is in seconds of output, and output just went up.
+    const spendable = s.lines.sub(reserveLines(s, now));
     let best: { id: string; value: number } | null = null;
     UPGRADES.forEach((u, i) => {
       if (!kinds.has(u.kind) || !isUpgradeVisible(s, i)) return;
       const cost = costOf(s, u, 1);
-      if (s.lines.lt(cost)) return;
+      if (spendable.lt(cost)) return;
       const value = (u.output * (u.kind === 'tap' ? ASSUMED_TAPS_PER_SECOND : 1)) / cost.toNumber();
       if (!best || value > best.value) best = { id: u.id, value };
     });
@@ -90,6 +94,19 @@ export function autoInstall(s: GameState): { count: number; forks: Purchase[] } 
   }
   return { count, forks };
 }
+
+/** Lines deps.yml and dev-deps.yml leave in the bank: the reserve setting, in seconds of typical output. */
+export const reserveLines = (s: GameState, now: number): Decimal => (s.reserveS > 0 ? typicalOutput(s, now, s.reserveS, ASSUMED_TAPS_PER_SECOND) : D(0));
+
+/** Sets the reserve (one of AUTOMATION.reserveOptions). */
+export function setReserve(s: GameState, seconds: number): boolean {
+  if (!AUTOMATION.reserveOptions.includes(seconds)) return false;
+  s.reserveS = seconds;
+  return true;
+}
+
+/** True while deps.yml or dev-deps.yml is installing packages. */
+export const autoInstalling = (s: GameState): boolean => workflowOn(s, 'deps') || workflowOn(s, 'devdeps');
 
 /** scripts.yml: runs each held script whose effect isn't already running. */
 export function autoRunScripts(s: GameState, now: number): EffectDef[] {

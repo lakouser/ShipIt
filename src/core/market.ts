@@ -1,8 +1,9 @@
-import { ISSUES, MARKET, OUTLETS, RFC, RIVALS, TESTS, type RivalDef } from './content';
+import { CRITICS, INDUSTRY, ISSUES, MARKET, OUTLETS, PROJECTS, REPUTATION, RFC, RIVALS, ROADMAP, TESTS, type CriticDef, type ProjectId, type ReputationTier, type ReviewBand, type RivalDef } from './content';
 import { coverage } from './coverage';
 import { grantScript, randomScript } from './effects';
 import { mods } from './mods';
 import type { Decimal } from './num';
+import { planChurn, planUsers } from './plans';
 import { rfcDone } from './rfcs';
 import type { Rng } from './rng';
 import { headlineMultiplier, roadmapOnShip, type Headline as Feature } from './roadmap';
@@ -32,6 +33,10 @@ export function startReleaseCounters(s: GameState): void {
 export const qualityBonus = (s: GameState): number =>
   (s.unlocked.tests ? TESTS.reviewBonus * coverage(s) : 0) + Math.min(ISSUES.featureCap, s.issues.reviewBoost);
 
+/** Fintech: a release short of the coverage compliance asks for loses a star in its review. */
+export const compliancePenalty = (s: GameState): number =>
+  s.founder.industry === 'fintech' && s.unlocked.tests && coverage(s) < INDUSTRY.complianceCoverage ? INDUSTRY.compliancePenalty : 0;
+
 /**
  * A release's review, 1–5 stars: 2.5, plus up to 1.5 for size (a release that grows stars by 100% or more
  * gets it all), plus up to ±1 for polish (sprints merged, bugs squashed or escaped, incidents handled), plus
@@ -45,7 +50,7 @@ export function reviewScore(s: GameState, gain: number): number {
   const incidents = incidentsResolved(s) - b.incidents;
   const size = 1.5 * Math.min(1, Number.isFinite(gain) ? gain : 1);
   const polish = clamp(-1, 1, Math.min(0.9, 0.3 * sprints) + Math.min(0.5, 0.1 * bugs) - Math.min(1, 0.2 * escaped) + Math.min(0.5, 0.25 * incidents));
-  return Math.round(clamp(1, 5, 2.5 + size + polish + qualityBonus(s)) * 10) / 10;
+  return Math.round(clamp(1, 5, 2.5 + size + polish + qualityBonus(s) - compliancePenalty(s)) * 10) / 10;
 }
 
 /** Average of the last few reviews, or null before the first. */
@@ -89,7 +94,7 @@ export const graceLeft = (s: GameState): number => Math.max(0, graceMinutes(s) -
 export function churnShare(s: GameState): number {
   const m = s.market;
   if (!m.lastUpdateAt || m.users <= 0) return 0;
-  const over = (m.quietMinutes - graceMinutes(s)) * mods(s).churnMul;
+  const over = (m.quietMinutes - graceMinutes(s)) * mods(s).churnMul * planChurn(s);
   if (over <= 0) return 0;
   return Math.min(MARKET.maxChurn, 1 - (1 - MARKET.churnPerMinute) ** over);
 }
@@ -154,13 +159,63 @@ export function headline(s: GameState, now: number, rng: Rng, text: string): Hea
   return h;
 }
 
-function reviewHeadline(app: string, version: string, review: number, tiny: boolean, rng: Rng): string {
+/** A headline from a named outlet (the critics have their own). */
+function pressFrom(s: GameState, now: number, outlet: string, text: string): Headline {
+  const h: Headline = { at: now, outlet, text };
+  s.market.press = [h, ...s.market.press].slice(0, MARKET.pressKept);
+  return h;
+}
+
+/* ---------- the critics: every kind of app has its own press, and earns its own name ---------- */
+
+export const criticOf = (project: ProjectId): CriticDef => CRITICS[project] ?? CRITICS.webapp;
+
+/** How a review score reads. */
+export const reviewBand = (review: number): ReviewBand => (review >= 4.5 ? 'rave' : review >= 3.5 ? 'good' : review >= 2.5 ? 'mixed' : 'pan');
+
+/** What a kind of app's critics wrote about a release. */
+function criticLine(app: string, version: string, project: ProjectId, review: number, rng: Rng): string {
+  return pick(criticOf(project).lines[reviewBand(review)], rng).replace('{app}', app).replace('{v}', `v${version}`);
+}
+
+export interface Reputation {
+  /** Releases of this kind reviewed so far. */
+  n: number;
+  /** The standing score, 1–5 (0 before the first review). */
+  score: number;
+  tier: ReputationTier;
+}
+
+const tierFor = (n: number, score: number): ReputationTier =>
+  n < REPUTATION.minReviews ? 'unknown' : score >= REPUTATION.acclaimedAt ? 'acclaimed' : score >= REPUTATION.respectedAt ? 'respected' : score < REPUTATION.pannedBelow ? 'panned' : 'mixed';
+
+/** The app's name for one kind of project, from the reviews its releases of that kind have had. */
+export function reputationOf(s: GameState, project: ProjectId): Reputation {
+  const r = s.market.rep[project];
+  return r ? { n: r.n, score: r.score, tier: tierFor(r.n, r.score) } : { n: 0, score: 0, tier: 'unknown' };
+}
+
+/** What that name does to the new users a release of this kind brings. */
+export const reputationUsers = (s: GameState, project: ProjectId): number => REPUTATION.users[reputationOf(s, project).tier];
+
+/** Product-market fit: the roadmap points at the people this kind of app is for. */
+export function fitsRoadmap(s: GameState, project: ProjectId): boolean {
+  const audience = PROJECTS.find((p) => p.id === project)?.audience;
+  return s.unlocked.roadmap && !!s.roadmap.focus && s.roadmap.focus === audience;
+}
+
+/** A release's new users, times this for fit. */
+export const fitUsers = (s: GameState, project: ProjectId): number => (fitsRoadmap(s, project) ? ROADMAP.fitUsers : 1);
+
+/** Counts a review toward the name of that kind of project: the first sets the score, later ones move it part of the way. */
+function recordReview(s: GameState, project: ProjectId, review: number): void {
+  const r = s.market.rep[project];
+  s.market.rep[project] = r ? { n: r.n + 1, score: r.score + (review - r.score) * REPUTATION.weight } : { n: 1, score: review };
+}
+
+function reviewHeadline(app: string, version: string, tiny: boolean, rng: Rng): string | null {
   const v = `${app} v${version}`;
-  if (tiny) return pick([`Another tiny patch from ${app}`, `${v} changes almost nothing`, `${app} ships v${version}; nobody notices`], rng);
-  if (review >= 4.5) return pick([`${v} is the update everyone wanted`, `Reviewers love ${v}`, `${v}: polished, fast, shipped`], rng);
-  if (review >= 3.5) return pick([`${v} lands with solid improvements`, `${app} ships v${version} and users approve`, `Hands-on with ${v}: worth the update`], rng);
-  if (review >= 2.5) return pick([`${v} is fine, mostly`, `${app} pushes v${version} to mixed reviews`, `Small steps in ${v}`], rng);
-  return pick([`Users underwhelmed by ${v}`, `${v}: is that it?`, `${v} draws a wave of one-star reviews`], rng);
+  return tiny ? pick([`Another tiny patch from ${app}`, `${v} changes almost nothing`, `${app} ships v${version}; nobody notices`], rng) : null;
 }
 
 /* ---------- what happens when the player ships ---------- */
@@ -176,6 +231,16 @@ export interface ShipNews {
   headlines: Headline[];
   /** The headline feature the release shipped, once the roadmap is pointed at a segment. */
   feature: Feature | null;
+  /** The kind of app that shipped, and what its own critics said. */
+  project: ProjectId;
+  critic: Headline;
+  /** The app's name for that kind of project after this review, and the tier before it. */
+  reputation: Reputation;
+  was: ReputationTier;
+  /** The release suited the people the roadmap points at. */
+  fit: boolean;
+  /** The critics' prize, the first time the app's name for this kind of project reaches acclaimed. */
+  award: string | null;
 }
 
 const nextLaunch = (now: number, rng: Rng): number => now + MARKET.launch.minGapMs + rng() * MARKET.launch.extraGapMs;
@@ -194,7 +259,7 @@ function settleChurn(s: GameState, now: number, regainShare: number): { lost: nu
 }
 
 /** A release shipped: review it, count its users, settle churn, check the chart and write it up. */
-export function marketOnShip(s: GameState, now: number, rng: Rng, review: number, lines: Decimal, version: string, tiny: boolean): ShipNews {
+export function marketOnShip(s: GameState, now: number, rng: Rng, review: number, lines: Decimal, version: string, tiny: boolean, project: ProjectId = 'webapp'): ShipNews {
   const m = s.market;
   if (!m.startedAt) {
     m.startedAt = now;
@@ -207,7 +272,16 @@ export function marketOnShip(s: GameState, now: number, rng: Rng, review: number
     m.nextLaunchAt = nextLaunch(now, rng);
     s.stats.steals++;
   }
-  const newUsers = Math.floor(usersFromRelease(lines, review) * (stole ? MARKET.launch.stealMul : 1) * mods(s).usersMul * headlineMultiplier(s));
+  // The name this kind of app had going in counts; this review changes it for the next one.
+  const was = reputationOf(s, project).tier;
+  const fit = fitsRoadmap(s, project);
+  const newUsers = Math.floor(usersFromRelease(lines, review) * (stole ? MARKET.launch.stealMul : 1) * mods(s).usersMul * headlineMultiplier(s) * planUsers(s) * reputationUsers(s, project) * fitUsers(s, project));
+  if (fit) s.stats.fits++;
+  recordReview(s, project, review);
+  const reputation = reputationOf(s, project);
+  const critic = criticOf(project);
+  const award = reputation.tier === 'acclaimed' && !m.awards.includes(project) ? critic.award : null;
+  if (award) m.awards.push(project);
   const feature = roadmapOnShip(s, m.users, newUsers);
   m.users += newUsers;
   m.peak = Math.max(m.peak, m.users);
@@ -217,7 +291,12 @@ export function marketOnShip(s: GameState, now: number, rng: Rng, review: number
   m.reviews = [review, ...m.reviews].slice(0, MARKET.reviewsKept);
   if (review >= 5) s.stats.fiveStars++;
 
-  const headlines = [headline(s, now, rng, reviewHeadline(m.appName, version, review, tiny, rng))];
+  // The critics who cover this kind of app write it up; a patch too small to review gets the usual shrug.
+  const shrug = reviewHeadline(m.appName, version, tiny, rng);
+  const verdict = shrug ? headline(s, now, rng, shrug) : pressFrom(s, now, critic.outlet, criticLine(m.appName, version, project, review, rng));
+  const headlines = [verdict];
+  if (award) headlines.push(pressFrom(s, now, critic.outlet, `${m.appName} wins ${award}`));
+  else if (reputation.tier !== was && reputation.tier === 'respected' && !tiny) headlines.push(pressFrom(s, now, critic.outlet, `${m.appName} has made a name with ${critic.readers}`));
   if (feature && !tiny) headlines.push(headline(s, now, rng, pick([`${m.appName} v${version} adds ${feature.feature}`, `${feature.feature} lands in ${m.appName}; ${feature.segment.name} notice`, `${m.appName} ships ${feature.feature}, at last`], rng)));
   if (stole) headlines.push(headline(s, now, rng, `${m.appName} beats ${stole.name} to launch, stealing the headline`));
   const overtook = rivalsInChart(s).filter((r) => !m.passed.includes(r.id) && rivalUsers(s, r, now) < m.users);
@@ -228,7 +307,7 @@ export function marketOnShip(s: GameState, now: number, rng: Rng, review: number
   const top = overtook.at(-1);
   if (top) headlines.push(headline(s, now, rng, `${m.appName} overtakes ${top.name}'s ${top.app} in the charts`));
   m.rank = standing(s, now).rank;
-  return { review, newUsers, regained, lost, stole, overtook, headlines, feature };
+  return { review, newUsers, regained, lost, stole, overtook, headlines, feature, project, critic: verdict, reputation, was, fit, award };
 }
 
 /** A major version counts as an update: churn is settled and the press covers the rewrite. */

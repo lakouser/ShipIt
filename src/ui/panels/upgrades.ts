@@ -1,4 +1,4 @@
-import { DEBT, FORK_STEP, UPGRADES, type ForkDef, type UpgradeDef } from '../../core/content';
+import { DEBT, FORK_STEP, UPGRADES, type ForkDef, type UpgradeDef, type UpgradeKind } from '../../core/content';
 import { debtPerMinute, debtVisible, refactorCost } from '../../core/debt';
 import { costOf, debtMultiplier, forkOptions, forksPending, isUpgradeVisible, nextForkAt, owned, perSecond, perTap, quantityToBuy, unitOutput } from '../../core/economy';
 import type { Game } from '../../core/game';
@@ -7,6 +7,7 @@ import { prefersReducedMotion, setHtml, setText } from '../dom';
 import { hl, tint } from '../hl';
 import { barHtml, forkSummary, packageName } from '../messages';
 import { etaText, secondsFor } from '../nav';
+import { workflowOn } from '../../core/workflows';
 import { DUCK, DUCK_BLINK } from '../workspace';
 
 /** Automation first: past the first minutes it's where most of the output comes from. */
@@ -21,13 +22,21 @@ export interface UpgradesView {
   openFork: string | null;
   /** `?` is open: package blurbs show too. */
   help: boolean;
+  /** Kinds shown in full although a workflow installs them. */
+  full?: ReadonlySet<UpgradeKind>;
 }
+
+/** The workflow that installs a kind of package, if it is on: deps.yml for automation, dev-deps.yml for typing. */
+export const installedBy = (game: Game, kind: UpgradeKind): string | null =>
+  kind === 'auto' ? (workflowOn(game.state, 'deps') ? 'deps.yml' : null) : workflowOn(game.state, 'devdeps') ? 'dev-deps.yml' : null;
 
 /** What the panel shows; it re-renders when this changes. */
 export const visibilityKey = (game: Game): string =>
   UPGRADES.map((u, i) => (isUpgradeVisible(game.state, i) ? `${+(owned(game.state, u.id) > 0)}${forksPending(game.state, u.id) > 0 ? `f${forksPending(game.state, u.id)}` : ''}` : '-')).join('') +
   (debtVisible(game.state) ? 'd' : '') +
-  (game.state.owned.duck ? 'q' : '');
+  (game.state.owned.duck ? 'q' : '') +
+  (installedBy(game, 'auto') ? 'A' : '') +
+  (installedBy(game, 'tap') ? 'T' : '');
 
 /** What choosing a fork would add right now: applies it, measures, and takes it back. */
 function forkGain(game: Game, u: UpgradeDef, fork: ForkDef): string {
@@ -71,13 +80,26 @@ export function renderUpgrades(game: Game, view: UpgradesView): string {
     .map((m) => `<button data-mult="${m}" aria-pressed="${s.settings.buyAmount === m}">${m === 'max' ? 'max' : 'x' + m}</button>`)
     .join('')}<button class="qm" data-help aria-pressed="${view.help}" aria-label="How packages work">?</button></div></div><!--help-->`;
   for (const group of GROUPS) {
-    html += `<div class="grp">${group.label} ${tint(group.hue, group.unit)}</div>`;
+    // What a workflow installs needs no buy buttons: one line each, unless the player asks for the full list.
+    const by = installedBy(game, group.kind);
+    const compact = !!by && !view.full?.has(group.kind);
+    html += `<div class="grp"><span>${group.label} ${tint(group.hue, group.unit)}</span>${by ? `<button class="lnk grpx" data-pkgs-all="${group.kind}">${compact ? `${by} · show buttons` : 'hide buttons'}</button>` : ''}</div>`;
     UPGRADES.forEach((u, i) => {
       if (u.kind !== group.kind || !isUpgradeVisible(s, i)) return;
       const n = owned(s, u.id);
       const pending = forksPending(s, u.id);
       const forkReady = pending > 0;
       const open = forkReady && view.openFork === u.id;
+      if (compact) {
+        html += `<div class="pkg mini">
+          <div><span class="nm">${packageName(u.name)}</span><span class="qty" data-mini-n="${u.id}">[${n}]</span></div>
+          <small class="mr" data-mini-rate="${u.id}"></small>
+          ${forkReady ? `<button class="fready" data-openfork="${u.id}" aria-expanded="${open}">${pending > 1 ? `${pending} forks ready: pick upgrades` : 'fork ready: pick an upgrade'} ${open ? '▾' : '▸'}</button>` : ''}
+          ${u.id === 'duck' && n > 0 ? `<div class="ducky"><button class="duckbtn" data-duck aria-label="Talk to the rubber duck"><pre aria-hidden="true">${DUCK}</pre></button><span class="quack" data-quack aria-live="polite"></span></div>` : ''}
+          ${open ? forkPicker(game, u) : ''}
+        </div>`;
+        return;
+      }
       html += `<div class="pkg">
         <div><span class="nm">${packageName(u.name)}</span><span class="qty">[${n}]</span>${n === 0 ? ' <span class="nw">new</span>' : ''}</div>
         ${view.help ? `<small class="cm"># ${u.blurb.toLowerCase()}</small>` : ''}
@@ -104,7 +126,7 @@ export function renderUpgrades(game: Game, view: UpgradesView): string {
 /** What the `?` in pkgs explains. */
 export const upgradesHelp = (): string =>
   hl(
-    `packages write code for you: typing speed adds lines to every tap, automation writes them every second. each copy costs 15% more than the last. every ${FORK_STEP} copies of a package offers a pick of two upgrades. shipping a release resets packages. tech debt builds as you write; it's free below ${DEBT.grace}%, then automation slows until you refactor.`,
+    `packages write code for you: typing speed adds lines to every tap, automation writes them every second. each copy costs 15% more than the last. every ${FORK_STEP} copies of a package offers a pick of two upgrades. shipping a release resets packages. once a workflow installs a kind of package for you, its list shrinks to a line each (the buttons are a tap away). tech debt builds as you write; it's free below ${DEBT.grace}%, then automation slows until you refactor.`,
   );
 
 /**
@@ -139,6 +161,14 @@ export function refreshUpgrades(game: Game, root: HTMLElement, duckLine = ''): v
       const wait = affordable ? null : etaText(secondsFor(game, cost.sub(s.lines)));
       setText(eta, wait ? `in ${wait}` : `fork at ${nextForkAt(owned(s, u.id))}`);
     }
+  });
+  // Compact rows: the count and what the whole stack of copies writes.
+  root.querySelectorAll<HTMLElement>('[data-mini-rate]').forEach((el) => {
+    const u = UPGRADES.find((x) => x.id === el.dataset.miniRate);
+    if (!u) return;
+    const n = owned(s, u.id);
+    setText(root.querySelector(`[data-mini-n="${u.id}"]`), `[${n}]`);
+    setText(el, `+${fmtRate(unitOutput(s, u, now).mul(n))}${u.kind === 'tap' ? '/tap' : '/s'}`);
   });
   if (root.querySelector('[data-debt]')) {
     const penalty = Math.round((1 - debtMultiplier(s)) * 100);

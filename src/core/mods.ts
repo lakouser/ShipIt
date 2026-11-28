@@ -1,6 +1,7 @@
 import { CHALLENGE, CHALLENGES, COST_GROWTH, MAJOR, RFC, SKILL_VALUES, STACKS, type ChallengeId, type Mods, type StackDef } from './content';
 import { founderParts } from './founder';
 import { infraParts } from './infra';
+import { masteryParts, masterySignature } from './mastery';
 import { rfcDone } from './rfcs';
 import { roadmapMods } from './roadmap';
 import type { GameState } from './state';
@@ -8,7 +9,7 @@ import type { GameState } from './state';
 const neutral = (): Mods => ({
   tapMul: 1, autoMul: 1, allMul: 1, costGrowth: COST_GROWTH, costMul: 1, critAdd: 0,
   sprintReward: 1, bugReward: 1, starGain: 1, maxTier: Infinity, dotfiles: true,
-  debtMul: 1, coverageMul: 1, churnMul: 1, usersMul: 1,
+  debtMul: 1, coverageMul: 1, churnMul: 1, usersMul: 1, revenueMul: 1,
 });
 
 function apply(m: Mods, part: Partial<Mods>): void {
@@ -24,6 +25,7 @@ function apply(m: Mods, part: Partial<Mods>): void {
   m.coverageMul *= part.coverageMul ?? 1;
   m.churnMul *= part.churnMul ?? 1;
   m.usersMul *= part.usersMul ?? 1;
+  m.revenueMul *= part.revenueMul ?? 1;
   if (part.costGrowth !== undefined) m.costGrowth = part.costGrowth;
   if (part.maxTier !== undefined) m.maxTier = Math.min(m.maxTier, part.maxTier);
   if (part.dotfiles === false) m.dotfiles = false;
@@ -59,7 +61,7 @@ export const challengeLevel = (s: GameState, id: ChallengeId): number => s.chall
 export const stackOf = (s: GameState): StackDef => STACKS.find((x) => x.id === s.stack) ?? STACKS[0];
 
 /* mods() is asked for on every output and price calculation, so its answer is kept until something it reads changes. */
-const SIG = 16;
+const SIG = 18;
 let memoState: GameState | null = null;
 let memoBoard: unknown = null;
 let memoSig = new Float64Array(SIG);
@@ -89,12 +91,15 @@ function signature(s: GameState, out: Float64Array): void {
   out[11] = s.skills.pairing ?? 0;
   out[12] = s.xp;
   out[13] = s.rfc.done.length;
+  out[14] = masterySignature(s);
+  out[15] = s.founder.played.length;
+  out[16] = s.founder.industry.length * 31 + s.founder.industry.charCodeAt(0);
 }
 
 /**
  * The rule changes that come from major versions and the stack, combined: finished challenge rewards, the challenge in
- * progress, skills, XP and the language of this run, plus the architecture board, the roadmap's segments, adopted RFCs,
- * contributors' rewrites and the founder's traits. (Projects, funding and the company apply their own bonuses in economy.ts.)
+ * progress, skills, XP and the language of this run (and what it has taught), plus the architecture board, the roadmap's
+ * segments, adopted RFCs, contributors' rewrites, the founder's traits and the company's industry. (Projects, funding and the company apply their own bonuses in economy.ts.)
  * The result is shared between calls: read it, never change it.
  */
 export function mods(s: GameState): Readonly<Mods> {
@@ -124,6 +129,7 @@ function compute(s: GameState, board: Partial<Mods>[]): Mods {
   for (const part of board) apply(m, part);
   if (s.unlocked.roadmap) apply(m, roadmapMods(s));
   for (const part of founderParts(s)) apply(m, part);
+  for (const part of masteryParts(s)) apply(m, part);
   m.allMul *= 1 + s.contribBonus;
   m.allMul *= SKILL_VALUES.tenxMul ** skillLevel(s, 'tenx');
   m.starGain *= (1 + SKILL_VALUES.pairingGain * skillLevel(s, 'pairing')) * (1 + MAJOR.starGainPerXp * s.xp);

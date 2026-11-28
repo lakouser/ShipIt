@@ -1,5 +1,5 @@
 import { AUTOMATION, COMPANY_PERKS, FUNDING, ISSUES, PERKS, RULES, SERVICES, SKILLS, UPGRADES, type EffectId, type LanguageId, type Mods, type ProjectId, type RoleId, type SegmentId, type ServiceId } from '../src/core/content';
-import { acquirePrice, canAcquire, rivalsLeft } from '../src/core/corp';
+import { acquirePrice, canAcquire, quarterProjection, rivalsLeft } from '../src/core/corp';
 import { refactorCost } from '../src/core/debt';
 import { canRaise, companyPerkStatus } from '../src/core/funding';
 import { boardParts, draftDirty, infraSlots } from '../src/core/infra';
@@ -10,13 +10,21 @@ import { costOf, forkOptions, isUpgradeVisible, owned, perSecond, perTap, upgrad
 import { Game, type GameEvent } from '../src/core/game';
 import { D, fmt } from '../src/core/num';
 import { perkStatus } from '../src/core/perks';
+import { canPlan } from '../src/core/plans';
 import { rfcsOpen } from '../src/core/rfcs';
 import { seededRng } from '../src/core/rng';
 import { nextProjects, starsAvailable } from '../src/core/ship';
 import { difficultyOf, requiredTapRate } from '../src/core/sprints';
 import { findStack, stackUnlocked } from '../src/core/stacks';
 import { newGame, type Developer, type GameState } from '../src/core/state';
-import { hireCost, teamFull } from '../src/core/team';
+import { devLevel, hireCost, teamFull } from '../src/core/team';
+import { reserveLines } from '../src/core/workflows';
+import { masteryLevel } from '../src/core/mastery';
+import { challengeLevel } from '../src/core/mods';
+import { BUILD, STACKS, TEAM } from '../src/core/content';
+
+/** The simulator always plays by the real build times, whatever a unit test in the same file switched them to. */
+const REAL_BUILD = { ...BUILD };
 
 /** When the bot ships. */
 export type ShipPolicy =
@@ -72,6 +80,10 @@ export interface SimReport {
   milestones: number;
   topUpgrade: string;
   perks: Record<string, number>;
+  /** How the run ended: developers and their levels, the fastest clear of each challenge (seconds), mastery by stack. */
+  team: number[];
+  challengeBest: Record<string, number>;
+  mastery: Record<string, number>;
   /** top: the latest package tier owned at that point. */
   timeline: { minute: number; lines: string; perSecond: string; perTap: string; release: number; stars: number; top: string; users: number; rank: number }[];
 }
@@ -137,6 +149,7 @@ function optionScore(o: MailOption): number {
  * also plays every other system.
  */
 export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gain', fraction: 0.75 }, resets = true, engaged = false, projects = ENGAGED_PROJECTS, stacks = ENGAGED_STACKS, testBudget = 0.1, segment = 'dev', until }: SimOptions): SimReport {
+  Object.assign(BUILD, REAL_BUILD);
   let now = 0;
   const rng = seededRng(seed);
   const botRng = seededRng(seed + 1000);
@@ -147,7 +160,7 @@ export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gai
   let lastShipAt = 0;
   const report: SimReport = {
     ships: [], raises: [], majors: [], quarters: [], acquisitions: [], finalStars: 0, unlocks: {}, news: [], longestWait: { minutes: 0, until: '', from: 0 },
-    finalPerSecond: '', finalPerTap: '', lifetime: '', achievements: 0, quests: 0, milestones: 0, topUpgrade: '', perks: {}, timeline: [],
+    finalPerSecond: '', finalPerTap: '', lifetime: '', achievements: 0, quests: 0, milestones: 0, topUpgrade: '', perks: {}, timeline: [], team: [], challengeBest: {}, mastery: {},
   };
   const firsts = new Set<string>();
   const first = (what: string) => {
@@ -173,6 +186,11 @@ export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gai
     if (e.type === 'majorCut') first('major versions');
     if (e.type === 'bossIncoming') first('boss incidents');
     if (e.type === 'applicant') first('applicants');
+    if (e.type === 'hired') first('a hire');
+    if (e.type === 'devPromoted') first('a promotion');
+    if (e.type === 'mastery') first('stack mastery');
+    if (e.type === 'planPicked') first('a plan for the quarter');
+    if (e.type === 'reviewed' && e.news.award) first('a critics award');
     if (e.type === 'challengeStarted') first('challenges');
     if (e.type === 'shipped') for (const p of nextProjects(s)) first(`project ${p.id}`);
     if (e.type === 'market' && e.news.kind === 'launch') first('rival launches');
@@ -187,7 +205,13 @@ export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gai
     if (e.type === 'raised' || e.type === 'majorCut') for (const st of ['hs', 'cob'] as const) if (stackUnlocked(s, findStack(st)!)) first(`stack ${st}`);
   });
   // The stack the engaged bot would pick for the next run.
-  const nextStack = (): LanguageId | undefined => (engaged ? stacks.find((id) => stackUnlocked(s, findStack(id)!)) : undefined);
+  // The stack the engaged bot would pick for the next run: of the ones it likes, the one it knows least (mastery pays
+  // for every level in any stack), the earliest in its list among equals.
+  const nextStack = (): LanguageId | undefined => {
+    if (!engaged) return undefined;
+    const open = stacks.filter((id) => stackUnlocked(s, findStack(id)!));
+    return open.reduce<LanguageId | undefined>((best, id) => (best === undefined || masteryLevel(s, id) < masteryLevel(s, best) ? id : best), undefined);
+  };
   game.checkIn();
 
   const stepMs = 250;
@@ -222,7 +246,8 @@ export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gai
       UPGRADES.forEach((u, i) => {
         if (!isUpgradeVisible(s, i)) return;
         const cost = costOf(s, u, 1);
-        if (s.lines.lt(cost)) return;
+        // The bot keeps the same reserve deps.yml does (the engaged bot sets one while it saves for a hire).
+        if (s.lines.sub(reserveLines(s, now)).lt(cost)) return;
         const gain = D(u.output).mul(u.kind === 'tap' ? tapsPerSecond : 1);
         const score = gain.div(cost).toNumber();
         if (!best || score > best.score) best = { id: u.id, score };
@@ -279,6 +304,9 @@ export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gai
   report.milestones = s.stats.milestones;
   report.topUpgrade = topOwned();
   report.perks = { ...s.perks };
+  report.team = s.team.map(devLevel);
+  report.challengeBest = { ...s.challengeBest };
+  report.mastery = Object.fromEntries(STACKS.map((st) => [st.id, masteryLevel(s, st.id)]));
   return report;
 }
 
@@ -304,8 +332,15 @@ function playEngaged(game: Game, now: number, botRng: () => number, testBudget: 
     const options = forkOptions(s, u.id);
     if (options) game.chooseFork(u.id, (options.find((f) => f.id !== 'major') ?? options[0]).id);
   }
-  // The team: hire whoever applies while there's room, and put them where their trait counts.
-  if (s.applicant && !teamFull(s) && s.lines.gte(hireCost(s, now))) game.hire();
+  // The team: hire whoever applies while there's room, and put them where their trait counts. Packages are bought the
+  // moment they are affordable, so a hire needs a reserve: the smallest setting that covers it, only while saving.
+  const saving = !!s.applicant && !teamFull(s);
+  const hireSeconds = TEAM.hireSeconds * (1 + TEAM.hireStep * s.team.length);
+  const reserve = saving ? (AUTOMATION.reserveOptions.find((x) => x >= hireSeconds) ?? AUTOMATION.reserveOptions[AUTOMATION.reserveOptions.length - 1]) : 0;
+  if (s.reserveS !== reserve) game.setReserve(reserve);
+  if (saving && s.lines.gte(hireCost(s, now))) game.hire();
+  // After the IPO: a plan for the quarter, a minute in. Raise prices if the quarter is short of guidance, otherwise buy growth.
+  if (canPlan(s) && s.corp.elapsed > 60) game.pickPlan(quarterProjection(s) < s.corp.guidance ? 'pricing' : 'marketing');
   for (const d of s.team) if (d.role !== ROLE_FOR[d.trait]) game.assign(d.id, ROLE_FOR[d.trait]);
   // Boss incidents: take them on. Mash stages are won by the bot's own taps; picks are right 70% of the time.
   if (s.boss?.phase === 'incoming') game.engageBoss();
@@ -319,7 +354,9 @@ function playEngaged(game: Game, now: number, botRng: () => number, testBudget: 
   if (s.debt >= 40 && refactorCost(s, now).lte(s.lines.mul(0.2))) game.refactor();
   // Challenges: start one right after a ship, while the release is still small.
   if (challengesUnlocked(s) && challengeReady(s) && !s.challenge && s.thisRelease.lt(s.lastReleaseLines.mul(0.05))) {
-    const open = (['solo', 'legacy', 'clean', 'cidown', 'keyboard'] as const).find((id) => challengeOpen(s, id));
+    // One it hasn't cleared first; a repeat only once the last clear was quick (it costs a long build either way).
+    const order = ['solo', 'legacy', 'clean', 'cidown', 'keyboard'] as const;
+    const open = order.find((id) => challengeOpen(s, id) && challengeLevel(s, id) === 0) ?? order.find((id) => challengeOpen(s, id) && (s.challengeBest[id] ?? Infinity) <= 240);
     if (open) game.startChallenge(open);
   }
 }
