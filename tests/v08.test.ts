@@ -473,7 +473,9 @@ describe('saves from before v0.8', () => {
     const back = deserialize(JSON.stringify(old), t.now)!;
     expect(back.mastery).toEqual({ rs: 7 });
     expect(back.reserveS).toBe(0);
-    expect(back.team[0].xp).toBe(0);
+    // Someone already on the team is a senior: what they were worth before promotions existed.
+    expect(back.team[0].xp).toBe(TEAM.levelMinutes[1] * 60);
+    expect(devTitle(back.team[0])).toBe('senior');
     expect(back.market.rep).toEqual({});
     expect(back.market.awards).toEqual([]);
     expect(back.corp.plan).toBeNull();

@@ -1,4 +1,4 @@
-import { AUTOMATION, BOSS_KINDS, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, EFFECTS, FORKS, FOUNDER_TRAITS, FUNDING, INDUSTRIES, INFRA, ISSUES, LANGUAGES, MARKET, PATTERNS, PERKS, PLANS, PROJECTS, PULLS, PULLS_DEFS, RFCS, RIVALS, ROLE_IDS, SEGMENT_IDS, SERVICES, SHIP, SKILLS, STACKS, STREAK, TESTS, TRAIT_IDS, WORKFLOWS, type ChallengeId, type EffectId, type ForkId, type FounderTraitId, type IndustryId, type IssueKind, type LanguageId, type PatternId, type PlanId, type ProjectId, type PullId, type RfcId, type SegmentId, type ServiceId, type WorkflowId } from './content';
+import { AUTOMATION, BOSS_KINDS, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, EFFECTS, FORKS, FOUNDER_TRAITS, FUNDING, INDUSTRIES, INFRA, ISSUES, LANGUAGES, MARKET, PATTERNS, PERKS, PLANS, PROJECTS, PULLS, PULLS_DEFS, RFCS, RIVALS, ROLE_IDS, SEGMENT_IDS, SERVICES, SHIP, SKILLS, STACKS, STREAK, TEAM, TESTS, TRAIT_IDS, WORKFLOWS, type ChallengeId, type EffectId, type ForkId, type FounderTraitId, type IndustryId, type IssueKind, type LanguageId, type PatternId, type PlanId, type ProjectId, type PullId, type RfcId, type SegmentId, type ServiceId, type WorkflowId } from './content';
 import { mailDef } from './mail';
 import { MAN_PAGES } from './man';
 import { HISTORY } from './market';
@@ -100,11 +100,14 @@ const MIGRATIONS: Record<number, (save: Raw) => Raw> = {
   },
   // v6 → v7: the build, a reserve for deps.yml, plans for the quarter, stack mastery, a team that grows, industries and
   // the critics. Mastery starts from what the save can show: the releases of this run count for the stack it is in.
-  // Mail and the team now wait for the first ship; a save that already had them keeps them.
+  // Mail and the team now wait for the first ship; a save that already had them keeps them. Developers already on the
+  // team start as seniors, which is what they were worth before promotions existed (a new hire now starts below that).
   6: (save) => {
     const stack = typeof save.stack === 'string' ? save.stack : 'ts';
     const here = Math.max(0, int(save.release, 1) - 1);
-    return { ...save, v: 7, mastery: here > 0 ? { [stack]: here } : {} };
+    const tenure = TEAM.levelMinutes[1] * 60;
+    const team = Array.isArray(save.team) ? save.team.map((d) => (isObj(d) ? { ...d, xp: tenure } : d)) : save.team;
+    return { ...save, v: 7, team, mastery: here > 0 ? { [stack]: here } : {} };
   },
 };
 
