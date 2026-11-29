@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { FUNDING, MAJOR, MARKET, RIVALS } from '../src/core/content';
 import type { GameEvent } from '../src/core/game';
-import { chart, chartMultiplier, churnShare, reviewScore, rivalUsers, standing, usersFromRelease, usersNow } from '../src/core/market';
+import { addQuietTime, chart, chartMultiplier, churnShare, reviewScore, rivalUsers, standing, usersFromRelease, usersNow } from '../src/core/market';
+import type { GameState } from '../src/core/state';
+
+/** A quiet spell of `minutes` played since the last update. */
+function quiet(s: GameState, minutes: number): void {
+  s.market.quietMinutes = 0;
+  s.market.driftMinutes = 0;
+  addQuietTime(s, minutes * 60, false);
+}
 import { D } from '../src/core/num';
 import { deserialize, serialize } from '../src/core/save';
 import { testGame } from './helpers';
@@ -63,11 +71,11 @@ describe('users', () => {
       s.market.lastUpdateAt = 1_000_000;
       s.market.users = 100_000;
     });
-    t.state.market.quietMinutes = 44;
+    quiet(t.state, 44);
     expect(churnShare(t.state)).toBe(0);
-    t.state.market.quietMinutes = 24 * 60;
+    quiet(t.state, 24 * 60);
     expect(churnShare(t.state)).toBe(MARKET.maxChurn);
-    t.state.market.quietMinutes = 105;
+    quiet(t.state, 105);
     expect(churnShare(t.state)).toBeCloseTo(1 - 0.99 ** 60);
     const lost = 100_000 - usersNow(t.state);
     const above = RIVALS.find((r) => r.id === 'bar')!; // 200k: the nearest rival above 55k users
@@ -93,7 +101,7 @@ describe('users', () => {
     expect(churnShare(t.state)).toBe(0); // 18.5 quiet minutes: still inside the 45-minute grace
     t.game.creditTimeAway(10 * 3600); // a night away costs at most a quarter of the users
     expect(churnShare(t.state)).toBeCloseTo(MARKET.awayMaxChurn);
-    t.state.market.quietMinutes += 600; // ten more hours idling in the game: up to half
+    addQuietTime(t.state, 600 * 60, false); // ten more hours idling in the game: up to half
     expect(churnShare(t.state)).toBe(MARKET.maxChurn);
     t.game.creditTimeAway(3600); // going away after that never brings users back
     expect(churnShare(t.state)).toBe(MARKET.maxChurn);
@@ -106,7 +114,7 @@ describe('users', () => {
       s.market.users = 100_000;
       s.stats.sprints = 3; // polish for a 4+ review
     });
-    t.state.market.quietMinutes = 105;
+    quiet(t.state, 105);
     const lost = 100_000 - usersNow(t.state);
     t.state.thisRelease = D(16e6);
     const list = events(t);

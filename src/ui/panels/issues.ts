@@ -2,6 +2,7 @@ import { ISSUES, type IssueKind } from '../../core/content';
 import type { Game } from '../../core/game';
 import { issueCounts, triageLines } from '../../core/issues';
 import { clock, fmt } from '../../core/num';
+import { usersNow } from '../../core/market';
 import { workflowOn } from '../../core/workflows';
 import { setHtml, setText } from '../dom';
 import { hl, tint } from '../hl';
@@ -44,7 +45,7 @@ export function refreshIssues(game: Game, root: HTMLElement): void {
       n === 0 ? '<span class="cm">—</span>'
       : k === 'bug' ? `${tint('loc', `+${fmt(triageLines(s, now, Array(n).fill('bug')))}`)} · ${ISSUES.bugDebt * n} debt`
       : k === 'feature' ? `${tint('star', `+${Math.min(ISSUES.featureCap - s.issues.reviewBoost, ISSUES.featureReview * n).toFixed(1)}★`)} next review`
-      : `${tint('num', `+${fmt(s.market.users * ((1 + ISSUES.supportUsers) ** n - 1))}`)} users`;
+      : `${tint('num', `+${fmt(usersNow(s) * ((1 + ISSUES.supportUsers) ** n - 1))}`)} users`;
     setHtml(root.querySelector(`[data-iss-what="${k}"]`), what);
   }
   setHtml(root.querySelector('[data-iss-next]'), open >= ISSUES.max ? '<span class="bad">queue full: nothing more is filed</span>' : tint('time', clock((s.issues.nextAt - now) / 1000)));

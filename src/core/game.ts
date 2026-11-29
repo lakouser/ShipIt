@@ -53,7 +53,7 @@ import {
   type WorkflowDef,
   type WorkflowId,
 } from './content';
-import { acquire, canAcquire, creditCorpAway, goPublic, hearingNeeded, hearingOn, tickCorp, type Acquisition } from './corp';
+import { acquire, canAcquire, creditCorpAway, goPublic, hearingNeeded, hearingOn, pickPlan, tickCorp, type Acquisition } from './corp';
 import { setTestBudget, writeLines } from './coverage';
 import { refactor, tickDebt } from './debt';
 import { applyDev, type DevAction } from './dev';
@@ -69,7 +69,6 @@ import { abandonChallenge, buySkill, cutMajor, majorTabUnlocked, startChallenge,
 import { addQuietTime, headline, marketOnMajor, marketOnRaise, marketOnShip, renameApp, reviewScore, startReleaseCounters, updateMarket, type MarketNews, type ShipNews } from './market';
 import { readMan } from './man';
 import { masteryLevel } from './mastery';
-import { pickPlan } from './plans';
 import type { Decimal } from './num';
 import { buyPerk, perkEffect } from './perks';
 import { mergePull, openPulls, type PullResult } from './pulls';

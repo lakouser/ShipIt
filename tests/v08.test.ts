@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { AUTOMATION, BUILD, CHALLENGE, CORP, CRITICS, DEV_LEVELS, INDUSTRY, MASTERY, PLAN, REPUTATION, RFC, RIVALS, ROADMAP, TEAM, UNLOCKS } from '../src/core/content';
-import { acquirePrice, quarterRunRate, trendRevenue } from '../src/core/corp';
+import { acquirePrice, planCost, quarterRunRate, trendRevenue } from '../src/core/corp';
 import { roleStrength } from '../src/core/economy';
 import { challengeGoal } from '../src/core/major';
-import { fitsRoadmap, reputationOf, reviewScore, usersNow } from '../src/core/market';
+import { addQuietTime, fitsRoadmap, reputationOf, reviewScore, usersNow } from '../src/core/market';
 import { levelFor, masteryLevel, masteryTotal } from '../src/core/mastery';
 import { mods } from '../src/core/mods';
 import { D } from '../src/core/num';
-import { canPlan, planCost } from '../src/core/plans';
+import { canPlan } from '../src/core/plans';
 import { rfcHours } from '../src/core/rfcs';
 import { deserialize, serialize, SAVE_VERSION } from '../src/core/save';
 import { buildLeft, buildSeconds, canShip, linesForStars, shippedForStars, starsAvailable } from '../src/core/ship';
@@ -180,20 +180,21 @@ describe('plans for the quarter', () => {
     expect(t.game.pickPlan('marketing')).toBe(false);
     // Past the grace period, twice as many drift.
     const calm = testGame(publicCompany);
-    for (const g of [t, calm]) g.state.market.quietMinutes = 60;
+    for (const g of [t, calm]) addQuietTime(g.state, 60 * 60, false);
     const lost = (s: GameState) => 1 - usersNow(s) / s.market.users;
     expect(lost(t.state)).toBeGreaterThan(lost(calm.state) * 1.8);
   });
 
   it('marketing and buybacks cost cash; a buyback lifts the stock and makes rivals cheaper', () => {
     const t = testGame(publicCompany);
-    // The company's books open with the game (the IPO is recorded on load), so the cash goes in after.
-    t.state.corp.cash = 1000;
-    expect(planCost(t.state, 'marketing')).toBeCloseTo(1000 * PLAN.marketingCash);
+    // The company's books open with the game (the IPO is recorded on load), so the cash goes in after: ten quarters' worth.
+    const cash = 10 * quarterRunRate(t.state);
+    t.state.corp.cash = cash;
+    expect(planCost(t.state, 'marketing')).toBeCloseTo(cash * PLAN.marketingCash);
     const rival = RIVALS[RIVALS.length - 1];
     const price = acquirePrice(t.state, rival, t.now);
     expect(t.game.pickPlan('buyback')).toBe(true);
-    expect(t.state.corp.cash).toBeCloseTo(1000 * (1 - PLAN.buybackCash));
+    expect(t.state.corp.cash).toBeCloseTo(cash * (1 - PLAN.buybackCash));
     expect(t.state.corp.stock).toBeCloseTo(100 * PLAN.buybackStock);
     expect(acquirePrice(t.state, rival, t.now)).toBeCloseTo(price / PLAN.buybackStock);
     expect(t.state.stats.plans).toBe(1);

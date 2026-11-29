@@ -1,4 +1,4 @@
-import { AUTOMATION, BOSS_KINDS, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, EFFECTS, FORKS, FOUNDER_TRAITS, FUNDING, INDUSTRIES, INFRA, ISSUES, LANGUAGES, MARKET, PATTERNS, PERKS, PLANS, PROJECTS, PULLS, PULLS_DEFS, RFCS, RIVALS, ROLE_IDS, SEGMENT_IDS, SERVICES, SHIP, SKILLS, STACKS, STREAK, TEAM, TESTS, TRAIT_IDS, WORKFLOWS, type ChallengeId, type EffectId, type ForkId, type FounderTraitId, type IndustryId, type IssueKind, type LanguageId, type PatternId, type PlanId, type ProjectId, type PullId, type RfcId, type SegmentId, type ServiceId, type WorkflowId } from './content';
+import { AUTOMATION, BOSS_KINDS, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, EFFECTS, FORKS, FOUNDER_TRAITS, FUNDING, INDUSTRIES, INFRA, ISSUES, LANGUAGES, MARKET, PATTERNS, PERKS, PLAN, PLANS, PROJECTS, PULLS, PULLS_DEFS, RFCS, RIVALS, ROLE_IDS, SEGMENT_IDS, SERVICES, SHIP, SKILLS, STACKS, STREAK, TEAM, TESTS, TRAIT_IDS, WORKFLOWS, type ChallengeId, type EffectId, type ForkId, type FounderTraitId, type IndustryId, type IssueKind, type LanguageId, type PatternId, type PlanId, type ProjectId, type PullId, type RfcId, type SegmentId, type ServiceId, type WorkflowId } from './content';
 import { mailDef } from './mail';
 import { MAN_PAGES } from './man';
 import { HISTORY } from './market';
@@ -235,6 +235,9 @@ function market(x: unknown, savedAt: number): MarketState {
     appName: str(x.appName, d.appName).slice(0, 24) || d.appName,
     users: Math.max(0, num(x.users)),
     quietMinutes: Math.max(0, quiet),
+    // Saves from before drift was counted on its own: the quiet minutes past the usual grace period, at the base rate.
+    driftMinutes: typeof x.driftMinutes === 'number' && Number.isFinite(x.driftMinutes) ? Math.max(0, x.driftMinutes) : Math.max(0, quiet - MARKET.graceMinutes),
+    padding: Math.max(0, num(x.padding)),
     peak: Math.max(0, num(x.peak)),
     lastUpdateAt,
     startedAt: num(x.startedAt),
@@ -293,6 +296,8 @@ function corp(x: unknown): CorpState {
     quarter: Math.max(0, int(x.quarter)),
     elapsed: Math.max(0, Math.min(CORP.quarterMinutes * 60, num(x.elapsed))),
     revenue: Math.max(0, num(x.revenue)),
+    // Saves from before it was kept apart: a price rise this quarter is taken out of what was earned so far.
+    baseRevenue: typeof x.baseRevenue === 'number' && Number.isFinite(x.baseRevenue) ? Math.max(0, x.baseRevenue) : Math.max(0, num(x.revenue)) / (x.plan === 'pricing' ? PLAN.pricingRevenue : 1),
     guidance: Math.max(0, num(x.guidance)),
     cash: Math.max(0, num(x.cash)),
     stock: Math.max(1, num(x.stock, 100)),

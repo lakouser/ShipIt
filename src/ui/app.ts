@@ -8,8 +8,10 @@ import { clock, D, fmt, fmtMoney, fmtRate, setNotation, type Decimal } from '../
 import { foundStartup, industryOf } from '../core/founder';
 import { deserialize, exportSave, importSave, serialize } from '../core/save';
 import { currentVersion } from '../core/ship';
+import { rfcDone } from '../core/rfcs';
 import type { Platform } from '../platform';
-import type { SaveStore } from '../platform/saves';
+import type { BackupKind, SaveMeta, SaveStore } from '../platform/saves';
+import type { BackupRow } from './panels/settings';
 import { BossView } from './boss';
 import { BugView } from './bug';
 import { $, prefersReducedMotion } from './dom';
@@ -118,7 +120,7 @@ export class App {
       },
       importSave: (text) => this.replaceSave(text),
       resetSave: () => this.resetSave(),
-      restoreBackup: () => this.restoreBackup(),
+      restoreBackup: (kind) => this.restoreBackup(kind),
       saveInfo: () => this.saveInfo(),
       copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),
       hapticsSupported: platform.haptics.supported,
@@ -438,7 +440,7 @@ export class App {
       case 'bossFailed':
         this.boss.update();
         this.fx.shake();
-        this.events.push('err', 'incident lost', `${BOSSES[e.kind].name.toLowerCase()} · tech debt went up`, 4200);
+        this.events.push('err', 'incident lost', `${BOSSES[e.kind].name.toLowerCase()} · ${e.kind === 'antitrust' ? 'the deal waits 5 minutes' : rfcDone(this.game.state, 'postmortems') ? 'blameless: nothing lost' : 'tech debt went up'}`, 4200);
         break;
       case 'deployed':
         this.feedback('reward');
@@ -658,9 +660,12 @@ export class App {
     void this.saves.clear().then(() => location.reload());
   }
 
-  /** Restores the backup with the most progress (kept when a reset, import or other save replaced it). */
-  private restoreBackup(): void {
-    const backup = this.saves.backup();
+  /**
+   * Restores a backup: the one with the most progress (kept when a reset, import or other save replaced it), or the
+   * save a deliberate replacement replaced last. The save in play becomes the second of those, so nothing is lost.
+   */
+  private restoreBackup(kind: BackupKind): void {
+    const backup = this.saves.backupOf(kind);
     const state = backup ? deserialize(backup.text, this.game.now()) : null;
     // Re-stamped as saved now: it should win over every other copy, and earns no time-away bonus.
     if (state) this.switchTo(serialize(state, this.game.now()), 'restore');
@@ -713,11 +718,12 @@ export class App {
     }, 45_000);
     const b = this.saves.backup();
     // (A founder's last company always has more lines than the new one: cfg still offers it, without the reminder.)
-    if (b && this.game.state.founder.exits === 0 && D(b.meta.lifetime).gt(this.game.state.lifetime)) this.editor.log(`a backup with more progress is kept (${fmt(D(b.meta.lifetime))} lines): cfg → restore backup`, 'info');
+    if (b && this.game.state.founder.exits === 0 && linesOf(b.meta).gt(this.game.state.lifetime)) this.editor.log(`a backup with more progress is kept (${fmt(linesOf(b.meta))} lines): cfg → restore backup`, 'info');
     this.saves.onLateSave((text, reason) => {
       this.editor.log(
         !text ? 'this save was reset on another device, starting over'
         : reason === 'replaced' ? 'your save was replaced on another device, loading it'
+        : reason === 'tab' ? 'ship-it is open in another tab with more progress, loading it'
         : 'found a save with more progress in your claude account, loading it',
         'info',
       );
@@ -727,7 +733,7 @@ export class App {
   }
 
   /** What the settings panel says about saving. */
-  private saveInfo(): { status: string; ok: boolean; backup: string | null } {
+  private saveInfo(): { status: string; ok: boolean; backups: BackupRow[] } {
     const st = this.saves.status();
     const ago = st.cloudSavedAt ? ` · synced ${clock(Math.max(0, (Date.now() - st.cloudSavedAt) / 1000))} ago` : '';
     const status =
@@ -737,8 +743,18 @@ export class App {
       : st.device ? (st.cloud === 'error' ? "claude account unreachable: saving on this device only" : 'saving on this device only')
       : "not saving: export your save to keep it";
     const ok = !st.held && (st.device || st.cloud === 'synced' || st.cloud === 'saving');
-    const b = st.held ? null : this.saves.backup();
-    const backup = b && D(b.meta.lifetime).gt(this.game.state.lifetime)  ? `${fmt(D(b.meta.lifetime))} lines · ${b.meta.savedAt ? `${ageText(Date.now() - b.meta.savedAt)} ago` : 'older'}` : null;
-    return { status, ok, backup };
+    const backups: BackupRow[] = [];
+    if (!st.held) {
+      const detail = (m: SaveMeta) => `${fmt(linesOf(m))} lines · ${m.savedAt ? `saved ${ageText(Date.now() - m.savedAt)} ago` : 'older'}`;
+      const best = this.saves.backupOf('best');
+      const recent = this.saves.backupOf('recent');
+      const bestShown = !!best && linesOf(best.meta).gt(this.game.state.lifetime);
+      if (best && bestShown) backups.push({ kind: 'best', label: 'restore backup', detail: `${detail(best.meta)} · most progress` });
+      if (recent && !(bestShown && recent.text === best?.text)) backups.push({ kind: 'recent', label: 'restore previous save', detail: `${detail(recent.meta)} · replaced last` });
+    }
+    return { status, ok, backups };
   }
 }
+
+/** A save's lines written in all, also past 1e308 (where its number is capped and its magnitude is exact). */
+const linesOf = (m: SaveMeta): Decimal => (m.lifetime < Number.MAX_VALUE ? D(m.lifetime) : D(10).pow(m.mag));

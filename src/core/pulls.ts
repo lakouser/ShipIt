@@ -2,6 +2,7 @@ import { PULLS, PULLS_DEFS, type EffectId, type PullDef, type PullId } from './c
 import { addDebt, debtVisible } from './debt';
 import { addLines, perSecond, perTap } from './economy';
 import { grantScript, randomScript } from './effects';
+import { addUsers, usersNow } from './market';
 import { Decimal } from './num';
 import { rfcDone } from './rfcs';
 import type { Rng } from './rng';
@@ -57,7 +58,7 @@ export function pullReward(s: GameState, id: PullId, tier: number, now: number):
     case 'refactor':
       return { debt: -Math.min(s.debt, PULLS.refactorDebt * tier) };
     case 'docs':
-      return { users: Math.max(10 * tier, Math.floor(s.market.users * PULLS.docsUsers * tier)) };
+      return { users: Math.max(10 * tier, Math.floor(usersNow(s) * PULLS.docsUsers * tier)) };
     case 'feat':
       return { stars: Math.max(1, Math.ceil(s.stars * PULLS.featStars * tier)) };
     case 'core':
@@ -77,17 +78,15 @@ export function mergePull(s: GameState, index: number, now: number, rng: Rng): P
   if (!s.pulls || !id) return null;
   const reward = pullReward(s, id, s.pulls.tier, now);
   const scripts: EffectId[] = [];
-  if (reward.lines) addLines(s, reward.lines);
+  // A contribution's lines aren't typed against the clock: they don't count toward a running sprint.
+  if (reward.lines) addLines(s, reward.lines, false);
   for (let i = 0; i < (reward.scripts ?? 0); i++) {
     const script = randomScript(rng);
     grantScript(s, script);
     scripts.push(script);
   }
   if (reward.debt) addDebt(s, reward.debt);
-  if (reward.users) {
-    s.market.users += reward.users;
-    s.market.peak = Math.max(s.market.peak, s.market.users);
-  }
+  if (reward.users) addUsers(s, reward.users);
   if (reward.stars) {
     s.stars += reward.stars;
     s.stats.starsEarned += reward.stars;

@@ -29,6 +29,10 @@ interface User {
 
 /** While get() only answers from this device's cache, ask it again at these times (ms), alongside the listener. */
 const GET_RETRIES = [2000, 5000, 10_000, 20_000];
+/** After the live listener ends with an error, subscribe again after these waits (ms; the last repeats). */
+const RESUBSCRIBE = [2000, 10_000, 30_000, 60_000];
+/** Where there is no live listener, ask for the document this often (ms) once it has answered, to see other copies' saves. */
+const POLL_MS = 30_000;
 
 const bodyOf = (snap: Snapshot) => (snap.exists ? (snap.data() ?? null) : null);
 const confirmed = (snap: Snapshot) => snap.metadata?.fromCache !== true;
@@ -39,41 +43,82 @@ const confirmed = (snap: Snapshot) => snap.metadata?.fromCache !== true;
  * started a new one over the real save). The first read waits for the store's own answer, with no
  * deadline: where live updates aren't available the answer comes with the store's periodic refresh (about
  * 30 s), and giving up sooner left whole sessions, and the imports made in them, never reaching the
- * account. Later answers go to watch(): this game's own writes, and other open copies'.
+ * account. A read that fails can be asked again (get() starts over). Later answers go to watch(): this game's
+ * own writes, and other open copies'. The listener is subscribed again whenever it ends with an error (the
+ * store stops answering, the connection drops), and where there is none the document is asked for every
+ * POLL_MS, so another copy's save is never missed for long.
  */
 function liveDoc(ref: DocRef): CloudDoc {
   const watchers: ((data: Record<string, unknown> | null) => void)[] = [];
   let first: Promise<Record<string, unknown> | null> | null = null;
+  let answered = false;
+  let subscribed = false;
+  let unsubscribe: (() => void) | null = null;
+  let failures = 0;
+  const deliverLater = (snap: Snapshot) => {
+    if (!confirmed(snap)) return;
+    failures = 0;
+    const body = bodyOf(snap);
+    for (const w of watchers) w(body);
+  };
+  const ask = (deliver: (snap: Snapshot) => void) => ref.get().then(deliver, () => {});
+  /** Follows the document live; an error ends the listener, so it is subscribed again (and the document read meanwhile). */
+  const follow = (deliver: (snap: Snapshot) => void, onError: (e: unknown) => void) => {
+    unsubscribe?.();
+    unsubscribe = ref.onSnapshot!(deliver, (e) => {
+      unsubscribe = null;
+      onError(e);
+      if (!answered) return;
+      const wait = RESUBSCRIBE[Math.min(failures++, RESUBSCRIBE.length - 1)]!;
+      setTimeout(() => {
+        void ask(deliverLater);
+        follow(deliverLater, () => {});
+      }, wait);
+    });
+  };
   const read = () =>
-    (first ??= new Promise((resolve, reject) => {
-      let answered = false;
+    (first ??= new Promise<Record<string, unknown> | null>((resolve, reject) => {
       const timers: ReturnType<typeof setTimeout>[] = [];
+      let settled = false;
       const settle = (done: () => void) => {
-        answered = true;
+        settled = true;
         timers.forEach(clearTimeout);
         done();
       };
       const deliver = (snap: Snapshot) => {
         if (!confirmed(snap)) return;
+        if (settled) return deliverLater(snap);
+        answered = true;
         const body = bodyOf(snap);
-        if (!answered) settle(() => resolve(body));
-        else for (const w of watchers) w(body);
+        settle(() => resolve(body));
+        // No live updates in this runtime: get() is asked again every POLL_MS from now on.
+        if (typeof ref.onSnapshot !== 'function') setInterval(() => void ask(deliverLater), POLL_MS);
       };
-      const ask = () => ref.get().then(deliver, () => {});
-      void ask();
+      const fail = (e: unknown) => {
+        // A failed first read can be asked again: the next get() starts over.
+        first = null;
+        settle(() => reject(e));
+      };
+      void ask(deliver);
       if (typeof ref.onSnapshot === 'function') {
-        // Subscribed once, for the whole session. A terminal error before any answer fails the read.
-        ref.onSnapshot(deliver, (e) => {
-          if (!answered) settle(() => reject(e));
-        });
-        for (const ms of GET_RETRIES) timers.push(setTimeout(() => void (answered || ask()), ms));
+        // Subscribed for the whole session (again after an error). A terminal error before any answer fails the read.
+        if (!subscribed) {
+          subscribed = true;
+          follow(deliver, (e) => {
+            if (!settled) {
+              subscribed = false;
+              fail(e);
+            }
+          });
+        }
+        for (const ms of GET_RETRIES) timers.push(setTimeout(() => void (settled || ask(deliver)), ms));
       } else {
         // No live updates in this runtime: get() is all there is.
         GET_RETRIES.forEach((ms, i) =>
           timers.push(setTimeout(() => {
-            if (answered) return;
-            if (i < GET_RETRIES.length - 1) void ask();
-            else settle(() => reject({ code: 'unavailable', message: 'only a cached copy was available' }));
+            if (settled) return;
+            if (i < GET_RETRIES.length - 1) void ask(deliver);
+            else fail({ code: 'unavailable', message: 'only a cached copy was available' });
           }, ms)),
         );
       }

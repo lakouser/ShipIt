@@ -135,7 +135,10 @@ export const challengeOpen = (s: GameState, id: ChallengeId): boolean => challen
 export function startChallenge(s: GameState, id: ChallengeId, now: number, rng: Rng): ChallengeDef | null {
   if (!challengesUnlocked(s) || !challengeReady(s) || s.challenge || !challengeOpen(s, id) || !CHALLENGES.some((c) => c.id === id)) return null;
   s.challenge = { id, goal: challengeGoal(s, id) };
+  // Still the same release as far as the board goes: starting (and abandoning) a challenge doesn't hand out another deploy.
+  const canDeploy = s.infra.canDeploy;
   resetRelease(s, now, rng);
+  s.infra.canDeploy = canDeploy;
   return findChallenge(id);
 }
 

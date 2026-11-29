@@ -69,22 +69,24 @@ export const minutesSinceUpdate = (s: GameState, now: number): number => (s.mark
 /** Quiet minutes before users start drifting (twice as long with zero-downtime deploys). */
 export const graceMinutes = (s: GameState): number => MARKET.graceMinutes * (rfcDone(s, 'zerodowntime') ? RFC.graceMul : 1);
 
-/** Quiet minutes at which churn reaches this share. */
-const quietFor = (s: GameState, share: number): number => graceMinutes(s) + Math.log(1 - share) / Math.log(1 - MARKET.churnPerMinute);
+/** Minutes of drift (at the base rate) at which churn reaches this share. */
+const driftFor = (share: number): number => Math.log(1 - share) / Math.log(1 - MARKET.churnPerMinute);
 
 /**
- * Counts time without an update: in full while playing, at MARKET.awayChurnRate while away.
- * Time away alone can't push churn past MARKET.awayMaxChurn (or past where it already was).
+ * Counts time without an update: in full while playing, at MARKET.awayChurnRate while away. Past the grace period
+ * it adds drift at the rate in force while it passes (the stack, the industry, the board, the quarter's plan), so a
+ * plan picked now changes only the drift from now on. Time away alone can't push churn past MARKET.awayMaxChurn (or
+ * past where it already was), however fast users drift.
  */
 export function addQuietTime(s: GameState, seconds: number, away: boolean): void {
   const m = s.market;
   if (!m.lastUpdateAt || seconds <= 0) return;
-  if (!away) {
-    m.quietMinutes += seconds / 60;
-    return;
-  }
-  const limit = Math.max(m.quietMinutes, quietFor(s, MARKET.awayMaxChurn));
-  m.quietMinutes = Math.min(limit, m.quietMinutes + (seconds / 60) * MARKET.awayChurnRate);
+  const before = m.quietMinutes;
+  m.quietMinutes += (seconds / 60) * (away ? MARKET.awayChurnRate : 1);
+  const past = m.quietMinutes - Math.max(before, graceMinutes(s));
+  if (past <= 0) return;
+  const drift = past * mods(s).churnMul * planChurn(s);
+  m.driftMinutes = away ? Math.min(Math.max(m.driftMinutes, driftFor(MARKET.awayMaxChurn)), m.driftMinutes + drift) : m.driftMinutes + drift;
 }
 
 /** Quiet minutes left before users start drifting. */
@@ -93,14 +95,27 @@ export const graceLeft = (s: GameState): number => Math.max(0, graceMinutes(s) -
 /** Share of the users at the last update who have drifted to rivals since. */
 export function churnShare(s: GameState): number {
   const m = s.market;
-  if (!m.lastUpdateAt || m.users <= 0) return 0;
-  const over = (m.quietMinutes - graceMinutes(s)) * mods(s).churnMul * planChurn(s);
-  if (over <= 0) return 0;
-  return Math.min(MARKET.maxChurn, 1 - (1 - MARKET.churnPerMinute) ** over);
+  if (!m.lastUpdateAt || m.users <= 0 || m.driftMinutes <= 0) return 0;
+  return Math.min(MARKET.maxChurn, 1 - (1 - MARKET.churnPerMinute) ** m.driftMinutes);
 }
 
 export const usersNow = (s: GameState): number => s.market.users * (1 - churnShare(s));
-const usersLost = (s: GameState): number => s.market.users * churnShare(s);
+/** Users who really drifted to a rival this quiet spell (not the padding addUsers puts on users who joined during it). */
+const usersLost = (s: GameState): number => Math.max(0, s.market.users * churnShare(s) - s.market.padding);
+
+/**
+ * Users who join between updates (a rival bought, support questions answered, a docs pull request): they count in
+ * full now, and drift only from here on, not by the share this quiet spell has already taken.
+ */
+export function addUsers(s: GameState, users: number): void {
+  if (users <= 0) return;
+  const m = s.market;
+  const share = churnShare(s);
+  const padded = users / (1 - share);
+  m.users += padded;
+  m.padding += padded - users;
+  m.peak = Math.max(m.peak, usersNow(s));
+}
 
 /* ---------- rivals and the chart ---------- */
 
@@ -133,7 +148,7 @@ export interface ChartRow {
 /** Everyone in the chart, most users first, with users drifting right now shown at the rival taking them. */
 export function chart(s: GameState, now: number): ChartRow[] {
   const you = usersNow(s);
-  const lost = s.market.users - you;
+  const lost = usersLost(s);
   const target = lost > 0 ? churnTarget(s, now, you) : null;
   const rows: ChartRow[] = rivalsInChart(s).map((r) => ({ id: r.id, name: r.name, app: r.app, users: rivalUsers(s, r, now) + (r === target ? lost : 0), you: false }));
   rows.push({ id: 'you', name: s.market.appName, app: s.market.appName, users: you, you: true });
@@ -249,12 +264,19 @@ const nextLaunch = (now: number, rng: Rng): number => now + MARKET.launch.minGap
 function settleChurn(s: GameState, now: number, regainShare: number): { lost: number; regained: number } {
   const m = s.market;
   const lost = usersLost(s);
-  if (lost <= 0) return { lost: 0, regained: 0 };
-  const target = churnTarget(s, now, m.users - lost);
+  // The padding on users who joined during the spell was never anyone's: it just goes.
+  const you = usersNow(s);
+  m.padding = 0;
+  m.driftMinutes = 0;
+  if (lost <= 0) {
+    m.users = you;
+    return { lost: 0, regained: 0 };
+  }
+  const target = churnTarget(s, now, you);
   const regained = lost * regainShare;
   // With every rival bought, drifting users just leave.
   if (target) m.absorbed[target.id] = (m.absorbed[target.id] ?? 0) + lost - regained;
-  m.users = m.users - lost + regained;
+  m.users = you + regained;
   return { lost, regained };
 }
 

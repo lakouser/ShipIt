@@ -911,8 +911,8 @@ export interface PlanDef {
 
 export const PLANS: readonly PlanDef[] = [
   { id: 'pricing', name: 'raise prices', blurb: 'Make the quarter.', rule: 'x1.3 revenue for the rest of the quarter · users drift twice as fast · -20% new users from releases' },
-  { id: 'marketing', name: 'marketing push', blurb: 'Buy growth.', rule: 'costs 30% of your cash · +60% new users from releases this quarter' },
-  { id: 'buyback', name: 'share buyback', blurb: 'Prop up the stock.', rule: 'costs 30% of your cash · the stock rises 15% now, so every rival gets cheaper' },
+  { id: 'marketing', name: 'marketing push', blurb: 'Buy growth.', rule: "costs 30% of your cash (at least 30% of a quarter's revenue) · +60% new users from releases this quarter" },
+  { id: 'buyback', name: 'share buyback', blurb: 'Prop up the stock.', rule: "costs 30% of your cash (at least 30% of a quarter's revenue) · the stock rises 15% now, so every rival gets cheaper" },
 ];
 
 export const PLAN = {

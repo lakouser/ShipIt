@@ -20,6 +20,7 @@ async function boot(): Promise<void> {
     waitMs: 3000,
     cloudEveryMs: 60_000,
     visible: () => platform.isVisible(),
+    isNewer: isNewerSave,
   });
   // Where this device keeps nothing, the game waits for the account save before starting: say so.
   const note = window.setTimeout(() => bootNote('connecting to your claude account…'), 1200);

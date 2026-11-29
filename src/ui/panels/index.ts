@@ -17,7 +17,8 @@ import { manKey, renderMan } from './man';
 import { marketKey, refreshMarket, renderMarket } from './market';
 import { refreshRfcs, renderRfcs, rfcsKey } from './rfcs';
 import { refreshRoadmap, renderRoadmap, roadmapKey } from './roadmap';
-import { renderSettings, type SettingsView } from './settings';
+import { renderSettings, type BackupRow, type SettingsView } from './settings';
+import type { BackupKind } from '../../platform/saves';
 import {
   autoKey,
   dotfilesKey,
@@ -55,8 +56,8 @@ export interface PanelActions {
   exportSave(): string;
   importSave(text: string): boolean;
   resetSave(): void;
-  restoreBackup(): void;
-  saveInfo(): { status: string; ok: boolean; backup: string | null };
+  restoreBackup(kind: BackupKind): void;
+  saveInfo(): { status: string; ok: boolean; backups: BackupRow[] };
   copy(text: string): void;
   /** What the rubber duck says when tapped. */
   duck(): string;
@@ -92,6 +93,7 @@ export class Panels {
   private duckLine = '';
   private duckTimer = 0;
   private resetArmed = false;
+  private restoreArmed: BackupKind | null = null;
   private exportText: string | null = null;
   private importOpen = false;
   private importError = false;
@@ -241,6 +243,7 @@ export class Panels {
       importOpen: this.importOpen,
       importError: this.importError,
       resetArmed: this.resetArmed,
+      restoreArmed: this.restoreArmed,
       hapticsSupported: this.actions.hapticsSupported,
       version: this.actions.version,
       save: this.actions.saveInfo(),
@@ -642,8 +645,19 @@ export class Panels {
     } else if (act === 'load') {
       const box = this.root.querySelector<HTMLTextAreaElement>('#importBox');
       this.importError = !box || !this.actions.importSave(box.value);
-    } else if (act === 'restore') {
-      this.actions.restoreBackup();
+    } else if (act === 'restore-best' || act === 'restore-recent') {
+      const kind: BackupKind = act === 'restore-best' ? 'best' : 'recent';
+      if (this.restoreArmed === kind) {
+        this.restoreArmed = null;
+        this.actions.restoreBackup(kind);
+      } else {
+        this.restoreArmed = kind;
+        window.setTimeout(() => {
+          if (this.restoreArmed !== kind) return;
+          this.restoreArmed = null;
+          if (s.settings.tab === 'settings') this.render();
+        }, ARM_MS);
+      }
     } else if (act === 'reset') {
       if (this.resetArmed) {
         this.actions.resetSave();

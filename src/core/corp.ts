@@ -1,7 +1,7 @@
-import { CORP, FUNDING, MARKET, RIVALS, type RivalDef } from './content';
-import { rivalUsers, usersNow } from './market';
+import { CORP, FUNDING, MARKET, PLAN, RIVALS, type PlanDef, type PlanId, type RivalDef } from './content';
+import { addUsers, rivalUsers, usersNow } from './market';
 import { mods } from './mods';
-import { planRevenue } from './plans';
+import { canPlan, findPlan, planRevenue, planShare } from './plans';
 import { mixIn, revenueMultiplier } from './roadmap';
 import { newCorp, type GameState, type QuarterReport } from './state';
 
@@ -27,6 +27,26 @@ export const quarterRunRate = (s: GameState): number => usersNow(s) * CORP.reven
 
 /** The same without the plan: what the board compares quarters by (a price rise is not growth). */
 const baseRunRate = (s: GameState): number => quarterRunRate(s) / planRevenue(s);
+
+/**
+ * Cash a plan costs to pick right now: its share of the cash held, but never less than that share of a quarter's
+ * revenue (without the plan), so a plan is never free right after the cash went on a rival.
+ */
+export const planCost = (s: GameState, id: PlanId): number => planShare(id) * Math.max(s.corp.cash, baseRunRate(s));
+
+/** Picks the plan for the quarter in progress, if the cash is there. */
+export function pickPlan(s: GameState, id: PlanId): PlanDef | null {
+  const def = findPlan(id);
+  if (!def || !canPlan(s)) return null;
+  const c = s.corp;
+  const cost = planCost(s, id);
+  if (cost > c.cash) return null;
+  c.cash -= cost;
+  if (id === 'buyback') c.stock *= PLAN.buybackStock;
+  c.plan = id;
+  s.stats.plans++;
+  return def;
+}
 
 /** How many times over the users grew in the last quarter's worth of play before `now`, from the market's samples (at least 1). */
 function recentGrowth(s: GameState, now: number): number {
@@ -65,7 +85,8 @@ export function trendRevenue(growth: number): number {
  * before the next quarter's plan.
  */
 function nextGuidance(s: GameState, rate: number): number {
-  const usual = Math.max(s.corp.revenue, rate) * (CORP.growth + Math.min(CORP.streakCap, CORP.streakStep * s.corp.streak));
+  // The quarter's revenue without a price rise: making the number by charging more is not growth.
+  const usual = Math.max(s.corp.baseRevenue, rate) * (CORP.growth + Math.min(CORP.streakCap, CORP.streakStep * s.corp.streak));
   const trend = s.corp.startRate > 0 ? rate * trendRevenue(rate / s.corp.startRate) : 0;
   return Math.max(1, usual, trend);
 }
@@ -90,19 +111,31 @@ function closeQuarter(s: GameState, now: number): QuarterReport {
   c.quarter++;
   c.elapsed = 0;
   c.revenue = 0;
+  c.baseRevenue = 0;
   return report;
 }
 
-/** Runs the quarter clock over `seconds` of play. Returns the report when a quarter ends. */
+/** Revenue over `seconds` of play into the quarter in progress. */
+function earn(s: GameState, seconds: number): void {
+  const c = s.corp;
+  const earned = revenueRate(s) * seconds;
+  c.revenue += earned;
+  c.baseRevenue += earned / planRevenue(s);
+  c.cash += earned;
+  c.elapsed += seconds;
+}
+
+/** Runs the quarter clock over `seconds` of play. Returns the report when a quarter ends (the rest of the time goes to the next). */
 export function tickCorp(s: GameState, now: number, seconds: number): QuarterReport | null {
   const c = s.corp;
   if (!c.ipoAt || seconds <= 0) return null;
   const step = Math.min(seconds, quarterLeft(s));
-  const earned = revenueRate(s) * step;
-  c.revenue += earned;
-  c.cash += earned;
-  c.elapsed += step;
-  return c.elapsed >= QUARTER_S ? closeQuarter(s, now) : null;
+  earn(s, step);
+  if (c.elapsed < QUARTER_S) return null;
+  const report = closeQuarter(s, now);
+  const rest = Math.min(seconds - step, QUARTER_S / 2);
+  if (rest > 0) earn(s, rest);
+  return report;
 }
 
 /** Revenue while away comes in at the offline rate; the quarter clock waits. Returns the cash earned. */
@@ -159,13 +192,13 @@ export function acquire(s: GameState, id: string, now: number, cleared = false):
   const users = rivalUsers(s, r, now) * CORP.keepUsers;
   s.corp.cash -= price;
   // The users who come with a company are nobody in particular: every segment's share thins out.
-  mixIn(s, m.users, users, null);
+  mixIn(s, usersNow(s), users, null);
   if (last) {
     s.corp.monopolyAt = now;
     s.corp.hearing = null;
   }
-  m.users += users;
-  m.peak = Math.max(m.peak, m.users);
+  // They join in full, even late in a quiet spell: the users who drifted before they came were never theirs.
+  addUsers(s, users);
   m.acquired.push(id);
   if (!m.passed.includes(id)) m.passed.push(id);
   delete m.absorbed[id];

@@ -23,7 +23,12 @@ import type { CloudDoc, KeyValueStore } from './types';
  *   clocks agreeing.
  * - A save with more progress than the one the game starts from or replaces it with (a reset, an
  *   import, another device) is kept as a backup, on this device and in the cloud, which the player
- *   can restore.
+ *   can restore. So is the save a deliberate replacement replaced, whatever its progress (a second
+ *   slot): after founding a new company the one sold has more progress, and restoring it must not
+ *   leave the new company stored nowhere.
+ * - The game may also be open in two tabs on one device, which share its storage: before writing
+ *   there, a tab checks it. A save from a newer generation, or with more progress, written by another
+ *   tab wins: this tab switches to it.
  * - A save that fails to load is kept aside instead of being overwritten, and a save this version
  *   can't read is not written over at all (hold).
  *
@@ -33,8 +38,11 @@ import type { CloudDoc, KeyValueStore } from './types';
 
 export interface SaveMeta {
   savedAt: number;
+  /** Lines written in all, as a number (at most Number.MAX_VALUE: the save's own string can go far past it). */
   lifetime: number;
   release: number;
+  /** log10 of lifetime, read from the save's string, so saves past 1e308 still compare (-Infinity for none). */
+  mag: number;
 }
 
 export interface Candidate {
@@ -62,6 +70,9 @@ export interface Backup {
   meta: SaveMeta;
 }
 
+/** Which backup: the one with the most progress, or the save a deliberate replacement replaced last. */
+export type BackupKind = 'best' | 'recent';
+
 export interface SaveStoreOptions {
   key: string;
   /** How long to wait for the cloud before starting from this device's save. */
@@ -77,10 +88,12 @@ export interface SaveStoreOptions {
   noStorageWaitMs?: number;
   /** How long a reset, import or restore waits for the cloud's first answer before going ahead. */
   replaceWaitMs?: number;
+  /** True for a save written by a newer version than this one: it is never written over (see hold). */
+  isNewer?: (text: string) => boolean;
 }
 
-/** Why the game must switch saves (see onLateSave). */
-export type SwitchReason = 'progress' | 'replaced';
+/** Why the game must switch saves (see onLateSave). 'tab': another tab on this device saved more progress. */
+export type SwitchReason = 'progress' | 'replaced' | 'tab';
 
 /** The cloud document: the save as a string (so its shape and depth never matter to the store). */
 interface CloudBody {
@@ -89,11 +102,21 @@ interface CloudBody {
   lifetime: number;
   release: number;
   prev?: string;
+  /** The save a deliberate replacement replaced last, when it isn't `prev`. */
+  recent?: string;
   /** The generation `save` belongs to: when the player last deliberately replaced their save. */
   resetAt?: number;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** log10 of a number written as a string ("123", "1.5e+309"), past what a JS number holds. -Infinity for 0 or junk. */
+export function magnitude(raw: unknown): number {
+  const m = /^\s*(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?\s*$/i.exec(String(raw ?? ''));
+  if (!m) return -Infinity;
+  const mantissa = parseFloat(m[1]!);
+  return mantissa > 0 ? Math.log10(mantissa) + (m[2] ? parseInt(m[2], 10) : 0) : -Infinity;
+}
 
 /** Reads the fields saves are compared by. Null for anything that isn't a save. */
 export function metaOf(text: string | null | undefined): SaveMeta | null {
@@ -101,11 +124,21 @@ export function metaOf(text: string | null | undefined): SaveMeta | null {
   try {
     const d = JSON.parse(text) as Record<string, unknown> | null;
     if (!d || typeof d !== 'object') return null;
-    return { savedAt: Number(d.savedAt) || 0, lifetime: parseFloat(String(d.lifetime)) || 0, release: Number(d.release) || 1 };
+    const lifetime = Math.min(Number.MAX_VALUE, parseFloat(String(d.lifetime)) || 0);
+    return { savedAt: Number(d.savedAt) || 0, lifetime, release: Number(d.release) || 1, mag: magnitude(d.lifetime) };
   } catch {
     return null;
   }
 }
+
+/** Above 0 when a has more progress than b, below 0 when less, 0 when the same. Exact below 1e308, by magnitude past it. */
+export function compareProgress(a: SaveMeta, b: SaveMeta): number {
+  if (a.lifetime < Number.MAX_VALUE || b.lifetime < Number.MAX_VALUE) return a.lifetime - b.lifetime;
+  return a.mag === b.mag ? 0 : a.mag > b.mag ? 1 : -1;
+}
+
+/** a has more progress than b (b missing counts as none). */
+const ahead = (a: SaveMeta, b: SaveMeta | null | undefined): boolean => (b ? compareProgress(a, b) > 0 : a.lifetime > 0 || a.mag > -Infinity);
 
 function asBody(data: Record<string, unknown> | null): CloudBody | null {
   if (!data || typeof data.save !== 'string') return null;
@@ -115,6 +148,7 @@ function asBody(data: Record<string, unknown> | null): CloudBody | null {
     lifetime: Number(data.lifetime) || 0,
     release: Number(data.release) || 1,
     ...(typeof data.prev === 'string' && data.prev ? { prev: data.prev } : {}),
+    ...(typeof data.recent === 'string' && data.recent ? { recent: data.recent } : {}),
     ...(Number(data.resetAt) > 0 ? { resetAt: Number(data.resetAt) } : {}),
   };
 }
@@ -126,7 +160,7 @@ function asBody(data: Record<string, unknown> | null): CloudBody | null {
 export function rank<T extends { meta: SaveMeta; gen: number }>(list: T[], resetAt: number): T[] {
   return list
     .filter((c) => c.gen >= resetAt)
-    .sort((a, b) => b.meta.lifetime - a.meta.lifetime || b.meta.savedAt - a.meta.savedAt);
+    .sort((a, b) => compareProgress(b.meta, a.meta) || b.meta.savedAt - a.meta.savedAt);
 }
 
 /** Errors after which this session stops trying the cloud. */
@@ -167,6 +201,12 @@ export class SaveStore {
   /** Set when this version could not read the player's save (see hold). */
   private held = false;
   private best: Backup | null = null;
+  /** The save a deliberate replacement replaced last (see the second slot in the rules above). */
+  private recent: Backup | null = null;
+  /** This device's save as this session last read or wrote it: anything else found there was written by another tab. */
+  private deviceText: string | null = null;
+  /** Writes to this device, one at a time, so each one's check sees the last one's result. */
+  private deviceChain: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly local: KeyValueStore,
@@ -182,11 +222,20 @@ export class SaveStore {
     return `${this.opts.key}.resetAt`;
   }
 
+  private get recentKey(): string {
+    return `${this.opts.key}.recent`;
+  }
+
+  private newer(text: string | null | undefined): boolean {
+    return !!text && !!this.opts.isNewer?.(text);
+  }
+
   /** The saves to start from, best first (see rank). Waits up to waitMs for the cloud. */
   async load(): Promise<Candidate[]> {
     this.device = await this.local.probe();
     const localText = await this.local.get(this.opts.key);
     const localMeta = metaOf(localText);
+    this.deviceText = localText;
     if (localText && localMeta) this.lastLocal = { text: localText, meta: localMeta };
     this.localGen = Number(await this.local.get(this.genKey)) || 0;
     this.resetAt = this.localGen;
@@ -202,17 +251,21 @@ export class SaveStore {
       this.deciding = true;
       void this.reading.then(() => this.afterLateRead());
     } else if (first?.save) {
-      const meta = metaOf(first.save) ?? { savedAt: first.savedAt, lifetime: first.lifetime, release: first.release };
+      const meta = metaOf(first.save) ?? { savedAt: first.savedAt, lifetime: first.lifetime, release: first.release, mag: magnitude(first.lifetime) };
       list.push({ text: first.save, source: 'cloud', meta, gen: first.resetAt ?? 0 });
     }
     this.found = list.map((c) => c.text);
     await this.refreshBackup();
     const ranked = rank(list, this.resetAt);
     // A device save that isn't even JSON goes last, so the game still keeps it aside.
-    if (localText && !localMeta) ranked.push({ text: localText, source: 'device', meta: { savedAt: 0, lifetime: 0, release: 1 }, gen: this.localGen });
+    if (localText && !localMeta) ranked.push({ text: localText, source: 'device', meta: { savedAt: 0, lifetime: 0, release: 1, mag: -Infinity }, gen: this.localGen });
     return ranked;
   }
 
+  /**
+   * The first read of the cloud. A refusal ends it for the session; anything else (the store not answering, a
+   * dropped connection) is tried again, more slowly each time, for as long as the session lasts.
+   */
   private async readCloud(): Promise<CloudBody | null> {
     try {
       this.cloud = await this.connect();
@@ -220,13 +273,17 @@ export class SaveStore {
         this.cloudState = 'off';
         return null;
       }
-      let data: Record<string, unknown> | null;
-      try {
-        data = await this.cloud.get();
-      } catch (e) {
-        if (isFatal(e)) throw e;
-        await sleep(400 + Math.random() * 600);
-        data = await this.cloud.get();
+      let data: Record<string, unknown> | null = null;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          data = await this.cloud.get();
+          break;
+        } catch (e) {
+          if (isFatal(e)) throw e;
+          // Unreachable for now: this device saves meanwhile (a late answer is weighed by afterLateRead).
+          if (attempt > 0) this.cloudState = 'error';
+          await sleep(Math.min(30_000, 400 * 2 ** attempt) + Math.random() * 600);
+        }
       }
       this.remote = asBody(data);
       this.resetAt = Math.max(this.resetAt, this.remote?.resetAt ?? 0);
@@ -251,6 +308,12 @@ export class SaveStore {
       return void (await this.refreshBackup());
     }
     const cloudText = this.remote?.save || null;
+    if (this.newer(cloudText)) {
+      // The account holds a save from a newer version: never write over it (the game says to reload).
+      this.deciding = false;
+      this.hold();
+      return;
+    }
     const cloudMeta = metaOf(cloudText);
     const here: Candidate[] = this.lastLocal ? [{ ...this.lastLocal, source: 'device', gen: this.localGen }] : [];
     const there: Candidate[] = cloudText && cloudMeta ? [{ text: cloudText, meta: cloudMeta, source: 'cloud', gen: this.remote?.resetAt ?? 0 }] : [];
@@ -279,7 +342,7 @@ export class SaveStore {
     this.lastLocal = text && meta ? { text, meta } : null;
     for (const other of this.found) {
       const m = metaOf(other);
-      if (other !== text && m && m.lifetime > (meta?.lifetime ?? 0)) this.keepBackup(other);
+      if (other !== text && m && ahead(m, meta)) this.keepBackup(other);
     }
   }
 
@@ -321,10 +384,15 @@ export class SaveStore {
     if (this.stopped || this.held) return;
     const text = body?.save || null;
     if (text !== null && (text === this.written || text === this.inFlight)) return;
+    if (this.newer(text)) return this.hold(); // another copy runs a newer version: its save must not be written over
     const gen = body?.resetAt ?? 0;
-    if (gen > this.resetAt) return this.switchTo(text, 'replaced');
+    if (gen > this.resetAt) {
+      // Taken on as this device's generation too (adopt records it), so the next load doesn't switch again.
+      this.resetAt = gen;
+      return this.switchTo(text, 'replaced');
+    }
     const meta = metaOf(text);
-    if (gen === this.resetAt && text && meta && meta.lifetime > (this.lastLocal?.meta.lifetime ?? 0)) this.switchTo(text, 'progress');
+    if (gen === this.resetAt && text && meta && ahead(meta, this.lastLocal?.meta)) this.switchTo(text, 'progress');
   }
 
   /** Saves to this device now and queues the cloud copy. */
@@ -332,12 +400,37 @@ export class SaveStore {
     if (this.stopped) return;
     const meta = metaOf(text);
     if (!meta) return;
-    if (this.lastLocal && meta.lifetime < this.lastLocal.meta.lifetime) this.keepBackup(this.lastLocal.text);
-    void this.local.set(this.opts.key, text);
-    if (this.localGen !== this.resetAt) this.setLocalGen(this.resetAt);
+    if (this.lastLocal && compareProgress(meta, this.lastLocal.meta) < 0) this.keepBackup(this.lastLocal.text);
     this.lastLocal = { text, meta };
     this.pending = text;
+    this.deviceChain = this.deviceChain.then(() => this.writeDevice(text, meta)).catch(() => {});
     this.schedule();
+  }
+
+  /**
+   * Writes a routine save to this device, unless another tab open on it has written something that wins there: a
+   * deliberate replacement (a newer generation), more progress, or a newer version's save. This tab then switches
+   * to it (or holds) instead of writing over it.
+   */
+  private async writeDevice(text: string, meta: SaveMeta): Promise<void> {
+    if (this.stopped) return;
+    if (this.device) {
+      const [genText, stored] = await Promise.all([this.local.get(this.genKey), this.local.get(this.opts.key)]);
+      if (this.stopped) return;
+      const gen = Number(genText) || 0;
+      if (gen > this.resetAt) {
+        this.resetAt = gen;
+        return this.switchTo(stored, 'replaced');
+      }
+      if (stored && stored !== this.deviceText && stored !== text) {
+        if (this.newer(stored)) return this.hold();
+        const storedMeta = metaOf(stored);
+        if (storedMeta && gen === this.resetAt && compareProgress(storedMeta, meta) > 0) return this.switchTo(stored, 'tab');
+      }
+    }
+    await this.local.set(this.opts.key, text);
+    this.deviceText = text;
+    if (this.localGen !== this.resetAt) this.setLocalGen(this.resetAt);
   }
 
   /** Writes the latest save to the cloud now (the game was hidden, or something big happened). */
@@ -354,10 +447,13 @@ export class SaveStore {
   async replace(text: string): Promise<boolean> {
     const meta = metaOf(text);
     if (!meta) return false;
-    const before = { resetAt: this.resetAt, localGen: this.localGen, stopped: this.stopped };
+    const before = { resetAt: this.resetAt, localGen: this.localGen, stopped: this.stopped, recent: this.recent };
     this.stopped = true;
+    await this.deviceChain;
     await this.whenReadable(this.opts.replaceWaitMs ?? 45_000);
-    if (this.lastLocal && meta.lifetime < this.lastLocal.meta.lifetime) this.keepBackup(this.lastLocal.text);
+    if (this.lastLocal && compareProgress(meta, this.lastLocal.meta) < 0) this.keepBackup(this.lastLocal.text);
+    // Whatever its progress, the save being replaced stays restorable (a founder's new company, say).
+    if (this.lastLocal && this.lastLocal.text !== text) await this.keepReplaced(this.lastLocal.text);
     this.newGeneration();
     await this.local.set(this.opts.key, text);
     const onDevice = this.device && (await this.local.get(this.opts.key)) === text;
@@ -367,14 +463,18 @@ export class SaveStore {
     this.resetAt = before.resetAt;
     this.setLocalGen(before.localGen);
     this.stopped = before.stopped;
+    this.recent = before.recent;
     return false;
   }
 
   /** Takes the cloud's answer onto this device (see onLateSave; null starts a new game). Call before reloading. */
   async adopt(text: string | null): Promise<void> {
     this.stopped = true;
+    await this.deviceChain;
     const meta = metaOf(text);
-    if (this.lastLocal && (!meta || meta.lifetime < this.lastLocal.meta.lifetime)) this.keepBackup(this.lastLocal.text);
+    if (this.lastLocal && (!meta || compareProgress(meta, this.lastLocal.meta) < 0)) this.keepBackup(this.lastLocal.text);
+    // Replaced on purpose elsewhere: the save in play here stays restorable, whatever its progress.
+    if (this.late?.reason === 'replaced' && this.lastLocal && this.lastLocal.text !== text) await this.keepReplaced(this.lastLocal.text);
     if (text) await this.local.set(this.opts.key, text);
     else await this.local.remove(this.opts.key);
     this.setLocalGen(this.resetAt);
@@ -383,15 +483,20 @@ export class SaveStore {
   /** Erases progress (reset). The erased save stays restorable as a backup. */
   async clear(): Promise<void> {
     this.stopped = true;
+    await this.deviceChain;
     const current = this.lastLocal?.text ?? this.remote?.save ?? null;
-    if (current) this.keepBackup(current);
+    if (current) {
+      this.keepBackup(current);
+      await this.keepReplaced(current);
+    }
     await this.whenReadable(this.opts.replaceWaitMs ?? 45_000);
     this.newGeneration();
     await this.local.remove(this.opts.key);
     if (this.cloud && this.cloudReady) {
       await this.idle();
       const prev = this.bestOf(this.bestOf(this.remote?.save ?? null, this.remote?.prev ?? null), current);
-      const body: CloudBody = { save: '', savedAt: Date.now(), lifetime: 0, release: 1, resetAt: this.resetAt, ...(prev ? { prev } : {}) };
+      const recent = current && current !== prev ? current : undefined;
+      const body: CloudBody = { save: '', savedAt: Date.now(), lifetime: 0, release: 1, resetAt: this.resetAt, ...(prev ? { prev } : {}), ...(recent ? { recent } : {}) };
       try {
         await this.cloud.set(body as unknown as Record<string, unknown>);
         this.remote = body;
@@ -409,6 +514,11 @@ export class SaveStore {
   /** The backup with the most progress, if any. */
   backup(): Backup | null {
     return this.best;
+  }
+
+  /** A backup by kind: the one with the most progress, or the save a deliberate replacement replaced last. */
+  backupOf(kind: BackupKind): Backup | null {
+    return kind === 'best' ? this.best : this.recent;
   }
 
   status(): SaveStatus {
@@ -437,19 +547,39 @@ export class SaveStore {
     }
   }
 
+  /** Keeps the save a deliberate replacement is replacing, in the second slot (on this device; the cloud's next write takes it). */
+  private async keepReplaced(text: string): Promise<void> {
+    const meta = metaOf(text);
+    if (!meta) return;
+    this.recent = { text, meta };
+    await this.local.set(this.recentKey, text);
+  }
+
   /** Of two saves, the one with more progress. */
   private bestOf(a: string | null, b: string | null): string | null {
     const ma = metaOf(a);
     const mb = metaOf(b);
     if (!ma) return mb ? b : null;
     if (!mb) return a;
-    return ma.lifetime >= mb.lifetime ? a : b;
+    return compareProgress(ma, mb) >= 0 ? a : b;
+  }
+
+  /** Of two saves, the one saved last. */
+  private newestOf(a: string | null | undefined, b: string | null | undefined): string | null {
+    const ma = metaOf(a);
+    const mb = metaOf(b);
+    if (!ma) return mb ? b! : null;
+    if (!mb) return a!;
+    return ma.savedAt >= mb.savedAt ? a! : b!;
   }
 
   private async refreshBackup(): Promise<void> {
     const text = this.bestOf(this.bestOf(await this.local.get(this.prevKey), this.remote?.prev ?? null), this.best?.text ?? null);
     const meta = metaOf(text);
     this.best = text && meta ? { text, meta } : null;
+    const recent = this.newestOf(this.newestOf(await this.local.get(this.recentKey), this.remote?.recent), this.recent?.text);
+    const recentMeta = metaOf(recent);
+    this.recent = recent && recentMeta ? { text: recent, meta: recentMeta } : null;
   }
 
   /** Waits for the first cloud read (up to ms), so a reset or import reaches the cloud and isn't undone by its copy. */
@@ -485,12 +615,20 @@ export class SaveStore {
     if (!meta) return false;
     // Another copy replaced the save on purpose since: its generation wins (onRemote switches to it).
     if ((this.remote?.resetAt ?? 0) > this.resetAt) return false;
+    // The account holds a newer version's save (a copy on a newer build wrote it): never write over it.
+    if (this.newer(this.remote?.save)) {
+      this.hold();
+      return false;
+    }
     const body: CloudBody = { save: text, savedAt: meta.savedAt, lifetime: meta.lifetime, release: meta.release };
     if (this.resetAt > 0) body.resetAt = this.resetAt;
     // Keep the cloud's best older save while it still has more progress than this one.
     const prev = this.bestOf(this.remote?.save ?? null, this.remote?.prev ?? null);
     const prevMeta = metaOf(prev);
-    if (prev && prevMeta && prevMeta.lifetime > meta.lifetime) body.prev = prev;
+    if (prev && prevMeta && compareProgress(prevMeta, meta) > 0) body.prev = prev;
+    // And the save replaced on purpose last, this device's or the cloud's, whichever was saved later.
+    const recent = this.newestOf(this.recent?.text, this.remote?.recent);
+    if (recent && recent !== text && recent !== body.prev) body.recent = recent;
     this.writing = true;
     this.inFlight = text;
     this.cloudState = 'saving';
@@ -499,6 +637,7 @@ export class SaveStore {
       this.remote = body;
       this.written = text;
       if (body.prev && this.bestOf(body.prev, this.best?.text ?? null) === body.prev) this.best = { text: body.prev, meta: metaOf(body.prev)! };
+      if (body.recent && body.recent !== this.recent?.text) this.recent = { text: body.recent, meta: metaOf(body.recent)! };
       this.cloudSavedAt = Date.now();
       this.cloudState = 'synced';
       return true;

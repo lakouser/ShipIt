@@ -1,15 +1,25 @@
 import type { Game } from '../../core/game';
 import type { Notation, Skin } from '../../core/state';
+import type { BackupKind } from '../../platform/saves';
 import { esc } from '../dom';
+
+/** A backup settings offers to restore. */
+export interface BackupRow {
+  kind: BackupKind;
+  label: string;
+  detail: string;
+}
 
 export interface SettingsView {
   exportText: string | null;
   importOpen: boolean;
   importError: boolean;
   resetArmed: boolean;
+  /** The backup whose restore button was tapped once: a second tap restores it. */
+  restoreArmed: BackupKind | null;
   hapticsSupported: boolean;
   version: string;
-  save: { status: string; ok: boolean; backup: string | null };
+  save: { status: string; ok: boolean; backups: BackupRow[] };
 }
 
 export const SKINS: { id: Skin; label: string; unlocked: (g: Game) => boolean; hint: string }[] = [
@@ -36,7 +46,11 @@ export function renderSettings(game: Game, view: SettingsView): string {
 
   html += '<div class="grp"># save</div><div class="opts">';
   html += `<div class="savest ${view.save.ok ? '' : 'bad'}" data-save-status>${esc(view.save.status)}</div>`;
-  if (view.save.backup) html += `<div class="row2"><button class="act" data-act="restore">restore backup</button><small class="dim">${esc(view.save.backup)}</small></div>`;
+  // Restoring replaces the save in play (which then becomes the previous save), so it asks twice, like reset.
+  for (const b of view.save.backups) {
+    const armed = view.restoreArmed === b.kind;
+    html += `<div class="row2"><button class="act${armed ? ' danger' : ''}" data-act="restore-${b.kind}">${armed ? 'really restore? tap again' : esc(b.label)}</button><small class="dim">${esc(b.detail)}</small></div>`;
+  }
   html += '<div class="row2"><button class="act" data-act="export">export save</button><button class="act" data-act="import">import save</button><button class="act danger" data-act="reset">' + (view.resetArmed ? 'really reset? tap again' : 'reset progress') + '</button></div>';
   if (view.exportText !== null) {
     html += `<textarea class="savebox" readonly rows="3" aria-label="Exported save">${esc(view.exportText)}</textarea><div class="row2"><button class="act" data-act="copy">copy</button><small class="dim">keep it somewhere safe; paste it into import on any device</small></div>`;

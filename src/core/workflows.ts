@@ -1,5 +1,5 @@
 import { AUTOMATION, ASSUMED_TAPS_PER_SECOND, PERKS, UPGRADES, WORKFLOWS, type EffectDef, type EffectId, type ForkPolicy, type PerkDef, type UpgradeKind, type WorkflowDef, type WorkflowId } from './content';
-import { buy, chooseFork, costOf, forkOptions, isUpgradeVisible, typicalOutput, upgradesWithForks, type Purchase } from './economy';
+import { autoMultiplier, buy, chooseFork, costOf, forkOptions, forkOutputMultiplier, isUpgradeVisible, tapMultiplier, typicalOutput, upgradesWithForks, type Purchase } from './economy';
 import { D, type Decimal } from './num';
 import { effectActive, runScript } from './effects';
 import { challengeLevel } from './mods';
@@ -65,7 +65,9 @@ export function autoDotfiles(s: GameState): { perk: PerkDef; level: number }[] {
 
 /**
  * deps.yml and dev-deps.yml: install the best-value affordable package, one copy at a time,
- * up to AUTOMATION.installsPerTick. Typing output is valued at the sprint planner's assumed tap rate.
+ * up to AUTOMATION.installsPerTick. A package is worth what a copy really writes, with every multiplier on its kind
+ * (the project, the stack, the industry, forks, plugins, tech debt): a CLI tool's automation writes nothing, so none
+ * is installed. Typing output is valued at the sprint planner's assumed tap rate.
  * Returns the purchases that made a fork due; the rest happen quietly. With a reserve set, they only spend what is
  * banked above it.
  */
@@ -79,13 +81,15 @@ export function autoInstall(s: GameState, now: number): { count: number; forks: 
   for (; count < AUTOMATION.installsPerTick; count++) {
     // Read again after every purchase: the reserve is in seconds of output, and output just went up.
     const spendable = s.lines.sub(reserveLines(s, now));
-    let best: { id: string; value: number } | null = null;
+    const perUnit = { tap: tapMultiplier(s, now).mul(ASSUMED_TAPS_PER_SECOND), auto: autoMultiplier(s, now) };
+    let best: { id: string; value: Decimal } | null = null;
     UPGRADES.forEach((u, i) => {
       if (!kinds.has(u.kind) || !isUpgradeVisible(s, i)) return;
       const cost = costOf(s, u, 1);
       if (spendable.lt(cost)) return;
-      const value = (u.output * (u.kind === 'tap' ? ASSUMED_TAPS_PER_SECOND : 1)) / cost.toNumber();
-      if (!best || value > best.value) best = { id: u.id, value };
+      const value = perUnit[u.kind].mul(u.output * forkOutputMultiplier(s, u.id)).div(cost);
+      if (value.lte(0)) return;
+      if (!best || value.gt(best.value)) best = { id: u.id, value };
     });
     if (!best) break;
     const purchase = buy(s, (best as { id: string }).id, 1);

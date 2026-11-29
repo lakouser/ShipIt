@@ -404,3 +404,158 @@ describe('replacing when nothing can keep the save', () => {
   });
 });
 
+
+describe('the save a deliberate replacement replaced (the second backup)', () => {
+  it('restoring a sold company keeps the new one restorable, on this device and in the cloud (v0.8.1)', async () => {
+    const sold = save(800_000, 1e30, 40);
+    const company2 = save(900_000, 1e12, 6);
+    // founding left the sold company as the backup with the most progress
+    const local = fakeLocal({ [KEY]: company2, [`${KEY}.prev`]: sold });
+    const cloud = fakeCloud({ save: company2, prev: sold, resetAt: 850_000 });
+    const store = make(local, cloud);
+    await load(store);
+    store.started(company2);
+    expect(store.backup()!.text).toBe(sold);
+    expect(store.backupOf('recent')).toBeNull();
+    const restored = save(1_000_000, 1e30, 40);
+    const p = store.replace(restored);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await p).toBe(true);
+    expect(local.map.get(`${KEY}.recent`)).toBe(company2);
+    expect(cloud.data).toMatchObject({ save: restored, recent: company2 });
+    // the next load offers it back
+    const next = make(local, cloud);
+    await load(next);
+    expect(next.backupOf('recent')!.text).toBe(company2);
+  });
+
+  it('an import or a reset keeps the save it replaced even when an older backup has more progress', async () => {
+    const sold = save(800_000, 1e30, 40);
+    const company2 = save(900_000, 1e12, 6);
+    const local = fakeLocal({ [KEY]: company2, [`${KEY}.prev`]: sold });
+    const cloud = fakeCloud({ save: company2, prev: sold });
+    const store = make(local, cloud);
+    await load(store);
+    store.started(company2);
+    const p = store.clear();
+    await vi.advanceTimersByTimeAsync(50);
+    await p;
+    expect(cloud.data).toMatchObject({ save: '', prev: sold, recent: company2 });
+    expect(local.map.get(`${KEY}.prev`)).toBe(sold);
+    expect(local.map.get(`${KEY}.recent`)).toBe(company2);
+  });
+
+  it('later routine writes carry it along', async () => {
+    const recent = save(800_000, 300);
+    const cloud = fakeCloud({ save: save(900_000, 100), recent, resetAt: 850_000 });
+    const store = make(fakeLocal(), cloud);
+    const list = await load(store);
+    store.started(list[0]!.text);
+    store.save(save(1_001_000, 200));
+    await flush(store);
+    expect(cloud.data).toMatchObject({ lifetime: 200, recent });
+  });
+
+  it('a replacement made elsewhere keeps the save in play here, and takes on its generation', async () => {
+    const mine = save(900_000, 1e9, 5);
+    const local = fakeLocal({ [KEY]: mine });
+    const cloud = fakeCloud({ save: mine });
+    const store = make(local, cloud);
+    const late = vi.fn();
+    store.onLateSave(late);
+    await load(store);
+    store.started(mine);
+    const imported = save(1_002_000, 50);
+    cloud.otherCopyWrites({ save: imported, savedAt: 1_002_000, lifetime: 50, release: 1, resetAt: 1_002_000 });
+    expect(late).toHaveBeenCalledWith(imported, 'replaced');
+    await store.adopt(imported);
+    expect(local.map.get(KEY)).toBe(imported);
+    expect(local.map.get(`${KEY}.resetAt`)).toBe('1002000');
+    expect(local.map.get(`${KEY}.recent`)).toBe(mine);
+  });
+});
+
+describe('two tabs on one device', () => {
+  it('a tab that is behind switches to the save another tab wrote instead of writing over it', async () => {
+    const start = save(900_000, 100);
+    const local = fakeLocal({ [KEY]: start });
+    const store = make(local, null);
+    const late = vi.fn();
+    store.onLateSave(late);
+    await load(store);
+    store.started(start);
+    const otherTab = save(1_001_000, 9000);
+    local.map.set(KEY, otherTab);
+    store.save(save(1_002_000, 150));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(late).toHaveBeenCalledWith(otherTab, 'tab');
+    expect(local.map.get(KEY)).toBe(otherTab);
+  });
+
+  it('a tab follows a reset or import made in another tab, and never writes its old save as the new generation', async () => {
+    const start = save(900_000, 5e9, 4);
+    const local = fakeLocal({ [KEY]: start });
+    const store = make(local, null);
+    const late = vi.fn();
+    store.onLateSave(late);
+    await load(store);
+    store.started(start);
+    // another tab imports: a new generation and a new save on this device
+    const imported = save(1_001_000, 50);
+    local.map.set(`${KEY}.resetAt`, '1001000');
+    local.map.set(KEY, imported);
+    store.save(save(1_002_000, 5.1e9, 4));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(late).toHaveBeenCalledWith(imported, 'replaced');
+    expect(local.map.get(KEY)).toBe(imported);
+  });
+
+  it("writes over its own earlier saves, and over another tab's that is behind", async () => {
+    const start = save(900_000, 100);
+    const local = fakeLocal({ [KEY]: start });
+    const store = make(local, null);
+    const late = vi.fn();
+    store.onLateSave(late);
+    await load(store);
+    store.started(start);
+    store.save(save(1_001_000, 200));
+    await vi.advanceTimersByTimeAsync(10);
+    local.map.set(KEY, save(1_001_500, 120)); // another tab, behind
+    store.save(save(1_002_000, 300));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(late).not.toHaveBeenCalled();
+    expect(metaLife(local.map.get(KEY))).toBe(300);
+  });
+});
+
+describe('saves from a newer version', () => {
+  const isNewer = (t: string) => (JSON.parse(t) as { v: number }).v > 2;
+  it("are never written over in the cloud, even when this device's save has more progress", async () => {
+    const newer = JSON.stringify({ v: 9, savedAt: 900_000, lifetime: '4000', release: 2 });
+    const local = fakeLocal({ [KEY]: save(800_000, 5000, 2) });
+    const cloud = fakeCloud({ save: newer, savedAt: 900_000, lifetime: 4000, release: 2 });
+    const store = new SaveStore(local, async () => cloud.doc, { key: KEY, waitMs: 3000, cloudEveryMs: 60_000, visible: () => true, isNewer });
+    const list = await load(store);
+    store.started(list[0]!.text);
+    store.save(save(1_001_000, 5100, 2));
+    await flush(store);
+    expect(cloud.data).toMatchObject({ save: newer });
+    expect(store.status().held).toBe(true);
+  });
+});
+
+describe('progress past 1e308', () => {
+  it('still ranks saves by progress', async () => {
+    const big = JSON.stringify({ v: 2, savedAt: 800_000, lifetime: '1e400', release: 9 });
+    const less = JSON.stringify({ v: 2, savedAt: 900_000, lifetime: '1e309', release: 9 });
+    const cloud = fakeCloud({ save: big, savedAt: 800_000, lifetime: Number.MAX_VALUE, release: 9 });
+    const list = await load(make(fakeLocal({ [KEY]: less }), cloud));
+    expect(list.map((c) => c.source)).toEqual(['cloud', 'device']);
+    expect(list[0]!.meta.mag).toBeCloseTo(400);
+    expect(Number.isFinite(list[0]!.meta.lifetime)).toBe(true);
+  });
+});
+
+function metaLife(text: string | undefined): number {
+  return Number((JSON.parse(text!) as { lifetime: string }).lifetime);
+}

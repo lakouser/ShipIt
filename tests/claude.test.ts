@@ -184,3 +184,91 @@ describe('the first visit after an update (empty device storage, empty runtime c
     expect(state.server).toMatchObject({ save: imported, resetAt: expect.any(Number) });
   });
 });
+
+describe('keeping up with the account save (v0.8.1)', () => {
+  /** A db ref whose listener can be ended with an error, as the runtime does when the host stops answering. */
+  function flakyRef(server: Record<string, unknown> | null, opts: { live?: boolean } = {}) {
+    const st = { server, subscribes: 0, gets: 0, failGet: false, ends: [] as ((e: unknown) => void)[], nexts: [] as ((s: unknown) => void)[] };
+    const snap = (data: Record<string, unknown> | null) => ({ exists: data !== null, data: () => data ?? undefined, metadata: { fromCache: false } });
+    const ref: Record<string, unknown> = {
+      get: async () => {
+        st.gets++;
+        if (st.failGet) throw { code: 'unavailable' };
+        return snap(st.server);
+      },
+      set: async (d: Record<string, unknown>) => void (st.server = d),
+    };
+    if (opts.live !== false) {
+      ref.onSnapshot = (next: (s: unknown) => void, error: (e: unknown) => void) => {
+        st.subscribes++;
+        let on = true;
+        st.nexts.push((s) => on && next(s));
+        st.ends.push((e) => {
+          if (!on) return;
+          on = false;
+          error(e);
+        });
+        return () => void (on = false);
+      };
+    }
+    const otherCopyWrites = (d: Record<string, unknown>) => {
+      st.server = d;
+      for (const n of st.nexts) n(snap(d));
+    };
+    g.claude = { use: async (name: string) => (name === 'db' ? { doc: () => ref } : name === 'user' ? { id: async () => 'u_1' } : null) };
+    return { st, otherCopyWrites };
+  }
+
+  it('subscribes again after the listener ends with an error, and sees the saves it missed', async () => {
+    const { st, otherCopyWrites } = flakyRef({ save: 'a' });
+    const doc = (await connectClaudeDb('shipit'))!;
+    expect(await doc.get()).toEqual({ save: 'a' });
+    const seen: unknown[] = [];
+    doc.watch!((d) => seen.push(d));
+    st.ends.forEach((end) => end({ code: 'unavailable' })); // the host stopped answering
+    st.server = { save: 'b' }; // another device saved meanwhile
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(st.subscribes).toBe(2);
+    expect(seen).toContainEqual({ save: 'b' });
+    otherCopyWrites({ save: 'c' });
+    expect(seen.at(-1)).toEqual({ save: 'c' });
+  });
+
+  it('a first read that failed can be asked again', async () => {
+    const { st } = flakyRef({ save: 'a' }, { live: false });
+    st.failGet = true;
+    const doc = (await connectClaudeDb('shipit'))!;
+    const first = doc.get().catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect(await first).toMatchObject({ code: 'unavailable' });
+    st.failGet = false;
+    expect(await doc.get()).toEqual({ save: 'a' });
+  });
+
+  it('where there is no live listener, asks for the document every 30 s to see other copies\' saves', async () => {
+    const { st } = flakyRef({ save: 'a' }, { live: false });
+    const doc = (await connectClaudeDb('shipit'))!;
+    expect(await doc.get()).toEqual({ save: 'a' });
+    const seen: unknown[] = [];
+    doc.watch!((d) => seen.push(d));
+    st.server = { save: 'b' };
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(seen).toContainEqual({ save: 'b' });
+  });
+
+  it('the save store keeps trying a cloud that fails its first read, and starts using it once it answers', async () => {
+    const { st } = flakyRef({ save: save(900_000, 5e9, 4), savedAt: 900_000, lifetime: 5e9, release: 4 }, { live: false });
+    st.failGet = true;
+    const late = vi.fn();
+    const store = new SaveStore(emptyDevice(), () => connectClaudeDb('shipit'), { key: KEY, waitMs: 3000, cloudEveryMs: 60_000, visible: () => true });
+    store.onLateSave(late);
+    const p = store.load();
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(await p).toEqual([]);
+    store.started(null);
+    await vi.advanceTimersByTimeAsync(30_000);
+    st.failGet = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(late).toHaveBeenCalledWith(save(900_000, 5e9, 4), 'progress');
+  });
+});

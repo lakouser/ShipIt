@@ -44,8 +44,8 @@ function bossReward(s: GameState, now: number, seconds: number): Decimal {
 function fail(s: GameState, b: Boss): BossChange {
   s.boss = null;
   s.stats.bossesFailed++;
-  // Blameless postmortems: a lost fight costs nothing.
-  if (!rfcDone(s, 'postmortems')) addDebt(s, DEBT.bossFailed);
+  // Blameless postmortems: a lost fight costs nothing. A lost hearing only costs time: the deal waits.
+  if (!rfcDone(s, 'postmortems') && b.kind !== 'antitrust') addDebt(s, DEBT.bossFailed);
   return { type: 'failed', kind: b.kind, stage: b.stage };
 }
 
@@ -93,7 +93,8 @@ export function engageBoss(s: GameState, now: number, rng: Rng): Boss | null {
 function clearStage(s: GameState, b: Boss, now: number, rng: Rng): BossChange {
   const def = BOSSES[b.kind];
   if (b.stage + 1 < def.stages.length) {
-    const reward = bossReward(s, now, BOSS.stageRewardSeconds);
+    // The hearing's questions pay nothing on the way: its prize is the deal (or a hearing lost on purpose would pay).
+    const reward = b.kind === 'antitrust' ? new Decimal(0) : bossReward(s, now, BOSS.stageRewardSeconds);
     addLines(s, reward);
     const stage = b.stage;
     startStage(s, b, b.stage + 1, now, rng);

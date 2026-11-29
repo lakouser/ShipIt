@@ -1,5 +1,5 @@
 import { AUTOMATION, BUILD, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, FOUNDER, FOUNDER_TRAITS, FUNDING, INDUSTRIES, MAJOR, PERKS, PLANS, REPUTATION, ROADMAP, ROUNDS, RULE_ACTIONS, RULE_TRIGGERS, RULES, SEGMENTS, SHIP, STACKS, WORKFLOWS, type FounderTraitId, type IndustryId, type LanguageId, type PerkBranch, type PlanId, type ProjectDef, type ProjectId } from '../../core/content';
-import { corpMultiplier, quarterLeft, quarterProjection, quarterRunRate } from '../../core/corp';
+import { corpMultiplier, quarterLeft, quarterProjection, planCost, quarterRunRate } from '../../core/corp';
 import { coverage } from '../../core/coverage';
 import { companyLevel, projectOf, starBonus } from '../../core/economy';
 import { canFound, industryOf } from '../../core/founder';
@@ -8,7 +8,7 @@ import type { Game } from '../../core/game';
 import { findChallenge, majorsUnlocked, starsForNextXp, xpAvailable } from '../../core/major';
 import { criticOf, fitsRoadmap, reputationOf } from '../../core/market';
 import { clock, fmt, fmtMoney, fmtMul } from '../../core/num';
-import { canPlan, findPlan, planCost } from '../../core/plans';
+import { canPlan, findPlan } from '../../core/plans';
 import { perkCost, perkLevel, perkStatus, spendableStars } from '../../core/perks';
 import { milestoneBonus } from '../../core/quests';
 import { ruleSlots, rulesUnlocked } from '../../core/rules';
@@ -332,7 +332,7 @@ function planHtml(game: Game, picked: PlanId | null): string {
     <div class="cm">plan for q${c.quarter} · one a quarter, not taken back</div>
     <div class="pjs">${chips}</div>
     <small>${def ? hl(`${def.blurb.toLowerCase()} · ${def.rule}`) : 'pick one, or run the quarter without a plan'}</small>
-    ${def ? `<button class="act plango" data-plan-go>commit: ${esc(def.name)}${cost > 0 ? ` · ${fmtMoney(cost)}` : ''}</button>` : ''}
+    ${def ? `<button class="act plango" data-plan-go${cost > c.cash ? ' disabled' : ''}>${cost > c.cash ? `needs ${fmtMoney(cost)} in cash` : `commit: ${esc(def.name)}${cost > 0 ? ` · ${fmtMoney(cost)}` : ''}`}</button>` : ''}
   </div>`;
 }
 

@@ -94,6 +94,10 @@ export interface MarketState {
   users: number;
   /** Quiet minutes since the last update: time playing counts in full, time away at MARKET.awayChurnRate. */
   quietMinutes: number;
+  /** Minutes of drift past the grace period this quiet spell, each at the rate in force when it passed (churnShare). */
+  driftMinutes: number;
+  /** Padding on users who joined this quiet spell (addUsers), so its churn so far leaves them whole; never real users. */
+  padding: number;
   peak: number;
   /** The last ship or major version (ms); 0 before the first ship. */
   lastUpdateAt: number;
@@ -143,9 +147,10 @@ export interface CorpState {
   endingSeen: boolean;
   /** The quarter in progress (1 = the first after the IPO). */
   quarter: number;
-  /** Seconds of play into the quarter, and its revenue so far. */
+  /** Seconds of play into the quarter, and its revenue so far (baseRevenue: the same without the plan's price rise). */
   elapsed: number;
   revenue: number;
+  baseRevenue: number;
   /** What the board expects this quarter. */
   guidance: number;
   /** Cash to spend on acquisitions. */
@@ -483,12 +488,12 @@ export const newStats = (): Stats => ({
 });
 
 export const newMarket = (): MarketState => ({
-  appName: MARKET.defaultName, users: 0, quietMinutes: 0, peak: 0, lastUpdateAt: 0, startedAt: 0, reviews: [], absorbed: {}, passed: [], rank: 0,
+  appName: MARKET.defaultName, users: 0, quietMinutes: 0, driftMinutes: 0, padding: 0, peak: 0, lastUpdateAt: 0, startedAt: 0, reviews: [], absorbed: {}, passed: [], rank: 0,
   staleNoticed: false, launch: null, nextLaunchAt: 0, press: [], base: { sprints: 0, bugs: 0, escaped: 0, incidents: 0 }, acquired: [], history: [], rep: {}, awards: [],
 });
 
 export const newCorp = (): CorpState => ({
-  ipoAt: 0, endingSeen: false, quarter: 0, elapsed: 0, revenue: 0, guidance: 0, cash: 0, stock: 100, beats: 0, streak: 0, reports: [],
+  ipoAt: 0, endingSeen: false, quarter: 0, elapsed: 0, revenue: 0, baseRevenue: 0, guidance: 0, cash: 0, stock: 100, beats: 0, streak: 0, reports: [],
   hearing: null, hearingRetryAt: 0, monopolyAt: 0, monopolySeen: false, plan: null, startRate: 0,
 });
 
