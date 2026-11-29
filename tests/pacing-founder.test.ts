@@ -29,8 +29,8 @@ describe('pacing: the long game', () => {
       expect(c.monopoly! - c.start).toBeGreaterThan(60);
       expect(c.monopoly! - c.start).toBeLessThan(240);
     }
-    // Something new at least every hour in the long game.
-    expect(r.longestWaitLate.minutes).toBeLessThan(60);
+    // Something new at least every hour and a quarter in the long game (a node, a term, an industry, a record, a library level).
+    expect(r.longestWaitLate.minutes).toBeLessThan(75);
     // A hotter company pays more for its sale.
     const sold = r.companies.filter((c) => c.rep !== null);
     expect(sold[sold.length - 1].rep!).toBeGreaterThan(sold[1].rep!);

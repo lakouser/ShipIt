@@ -1368,19 +1368,19 @@ export const FOUNDER_BRANCHES: readonly { id: FounderBranch; label: string }[] =
 
 /** The founder tree: bought with reputation, kept for good, through every company after. */
 export const FOUNDER_TREE: readonly FounderNodeDef[] = [
-  { id: 'network', branch: 'start', file: 'network.md', name: 'your network', summary: 'new hires start one promotion up per level (mid-level, senior, staff)', maxLevel: 3, baseCost: 20, costGrowth: 2 },
-  { id: 'intros', branch: 'start', file: 'intros.md', name: 'warm intros', summary: 'start each company with 25 stars per level', maxLevel: 3, baseCost: 20, costGrowth: 2 },
-  { id: 'cofounder', branch: 'start', file: 'cofounder.md', name: 'a co-founder', summary: 'your most senior developer comes with you to the next company', maxLevel: 1, baseCost: 60, costGrowth: 1 },
-  { id: 'acquirer', branch: 'deals', file: 'acquirer.md', name: 'serial acquirer', summary: 'rivals cost 20% less to buy per level', maxLevel: 3, baseCost: 30, costGrowth: 2 },
-  { id: 'analysts', branch: 'deals', file: 'analysts.md', name: 'friendly analysts', summary: "the board's guidance is 5% lower per level", maxLevel: 3, baseCost: 30, costGrowth: 2 },
-  { id: 'ir', branch: 'deals', file: 'investor-relations.md', name: 'investor relations', summary: 'quarters are 10% shorter per level', maxLevel: 3, baseCost: 40, costGrowth: 2 },
-  { id: 'social', branch: 'new', file: 'social.md', name: 'social networks', summary: 'found social networks: x5 new users, users drift twice as fast, half the revenue', maxLevel: 1, baseCost: 80, costGrowth: 1 },
-  { id: 'terms', branch: 'new', file: 'term-sheets.md', name: 'tougher terms', summary: 'four more term sheets, worth more heat: no perks, hostile press, skeleton crew, lock-up', maxLevel: 1, baseCost: 100, costGrowth: 1 },
-  { id: 'crypto', branch: 'new', file: 'crypto.md', name: 'crypto exchanges', summary: 'found crypto exchanges: x3 revenue, a stock that moves twice as far, debt 50% faster', maxLevel: 1, baseCost: 120, costGrowth: 1 },
-  { id: 'gov', branch: 'new', file: 'govtech.md', name: 'govtech', summary: 'found govtech: users never drift, half the new users, slow builds, +50% stars', maxLevel: 1, baseCost: 160, costGrowth: 1 },
-  { id: 'cotrait', branch: 'new', file: 'second-trait.md', name: 'two hats', summary: 'pick a second trait each time you found a company', maxLevel: 1, baseCost: 240, costGrowth: 1 },
-  { id: 'maintainer', branch: 'oss', file: 'maintainer.md', name: 'maintainer', summary: 'your open-source libraries gain stars 50% faster per level', maxLevel: 4, baseCost: 40, costGrowth: 2 },
-  { id: 'instinct', branch: 'self', file: 'instinct.md', name: "founder's instinct", summary: 'x1.25 all output per level, no cap (each level costs twice the last)', maxLevel: Infinity, baseCost: 50, costGrowth: 2 },
+  { id: 'network', branch: 'start', file: 'network.md', name: 'your network', summary: 'new hires start one promotion up per level (mid-level, senior, staff)', maxLevel: 3, baseCost: 15, costGrowth: 2 },
+  { id: 'intros', branch: 'start', file: 'intros.md', name: 'warm intros', summary: 'start each company with 25 stars per level', maxLevel: 3, baseCost: 15, costGrowth: 2 },
+  { id: 'cofounder', branch: 'start', file: 'cofounder.md', name: 'a co-founder', summary: 'your most senior developer comes with you to the next company', maxLevel: 1, baseCost: 45, costGrowth: 1 },
+  { id: 'acquirer', branch: 'deals', file: 'acquirer.md', name: 'serial acquirer', summary: 'rivals cost 20% less to buy per level', maxLevel: 3, baseCost: 25, costGrowth: 2 },
+  { id: 'analysts', branch: 'deals', file: 'analysts.md', name: 'friendly analysts', summary: "the board's guidance is 5% lower per level", maxLevel: 3, baseCost: 25, costGrowth: 2 },
+  { id: 'ir', branch: 'deals', file: 'investor-relations.md', name: 'investor relations', summary: 'quarters are 10% shorter per level', maxLevel: 3, baseCost: 30, costGrowth: 2 },
+  { id: 'social', branch: 'new', file: 'social.md', name: 'social networks', summary: 'found social networks: x5 new users, users drift twice as fast, half the revenue', maxLevel: 1, baseCost: 60, costGrowth: 1 },
+  { id: 'terms', branch: 'new', file: 'term-sheets.md', name: 'tougher terms', summary: 'four more term sheets, worth more heat: no perks, hostile press, skeleton crew, lock-up', maxLevel: 1, baseCost: 75, costGrowth: 1 },
+  { id: 'crypto', branch: 'new', file: 'crypto.md', name: 'crypto exchanges', summary: 'found crypto exchanges: x3 revenue, a stock that moves twice as far, debt 50% faster', maxLevel: 1, baseCost: 90, costGrowth: 1 },
+  { id: 'gov', branch: 'new', file: 'govtech.md', name: 'govtech', summary: 'found govtech: users never drift, half the new users, slow builds, +50% stars', maxLevel: 1, baseCost: 120, costGrowth: 1 },
+  { id: 'cotrait', branch: 'new', file: 'second-trait.md', name: 'two hats', summary: 'pick a second trait each time you found a company', maxLevel: 1, baseCost: 180, costGrowth: 1 },
+  { id: 'maintainer', branch: 'oss', file: 'maintainer.md', name: 'maintainer', summary: 'your open-source libraries gain stars 50% faster per level', maxLevel: 4, baseCost: 30, costGrowth: 2 },
+  { id: 'instinct', branch: 'self', file: 'instinct.md', name: "founder's instinct", summary: 'x1.25 all output per level, no cap (each level costs twice the last)', maxLevel: Infinity, baseCost: 40, costGrowth: 2 },
 ];
 
 export const FOUNDER_VALUES = {
