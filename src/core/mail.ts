@@ -169,9 +169,9 @@ export const STORY_MAIL: readonly MailDef[] = [
     from: 'hr@ship-it',
     subject: 'promotion cycle',
     body: [
-      'Someone on the team has been here long enough to be promoted, and unlike most promotion cycles this one took no meetings.',
+      'Someone on the team just got promoted. Nobody had to sign anything: the ladder moves people up on its own once they have been here long enough, which makes this the first promotion cycle in history with no meetings.',
       'People get better the longer they stay: each step up the ladder adds to whatever role they are in. It keeps happening while you are away. Letting someone go starts their replacement from the bottom.',
-      'Please do not promote the duck. We have been over this.',
+      'The duck has asked whether the ladder applies to it. It does not. We have been over this.',
     ],
     when: (s) => s.stats.promotions >= 1,
   },
