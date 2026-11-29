@@ -1021,10 +1021,10 @@ html.rm *, html.rm *::before, html.rm *::after { animation: none !important; tra
 
 /* ---------- v0.8: compact packages, the taller panel, mastery ticks ---------- */
 /* What a workflow installs: one line per package, no buy button. */
-.pkg.mini { grid-template-columns: minmax(0, 1fr) auto; padding: 5px 0; }
-.pkg.mini > :not(.buy) { grid-column: auto; }
-.pkg.mini .mr { color: var(--mut); text-align: right; white-space: nowrap; }
-.pkg.mini :is(.fready, .ducky, .fork) { grid-column: 1 / -1; }
+.pkg.slim { grid-template-columns: minmax(0, 1fr) auto; padding: 5px 0; }
+.pkg.slim > :not(.buy) { grid-column: auto; }
+.pkg.slim .mr { color: var(--mut); text-align: right; white-space: nowrap; }
+.pkg.slim :is(.fready, .ducky, .fork) { grid-column: 1 / -1; }
 .grp:has(.grpx) { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .grp .grpx { min-height: 20px; font-size: 12px; white-space: nowrap; }
 .wfnote { display: block; padding-left: 4ch; color: var(--dim); font-size: 12px; margin: -2px 0 6px; }

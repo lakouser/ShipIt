@@ -106,7 +106,7 @@ export function renderUpgrades(game: Game, view: UpgradesView): string {
       const forkReady = pending > 0;
       const open = forkReady && view.openFork === u.id;
       if (compact) {
-        html += `<div class="pkg mini">
+        html += `<div class="pkg slim">
           <div><span class="nm">${packageName(u.name)}</span><span class="qty" data-mini-n="${u.id}">[${n}]</span></div>
           <small class="mr" data-mini-rate="${u.id}"></small>
           ${forkReady ? `<button class="fready" data-openfork="${u.id}" aria-expanded="${open}">${forkReadyText(pending, open)}</button>` : ''}
