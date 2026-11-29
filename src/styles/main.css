@@ -1040,3 +1040,26 @@ html.rm *, html.rm *::before, html.rm *::after { animation: none !important; tra
   .app.panemax, .app[data-fit~="short"].panemax { grid-template-rows: auto auto 0 auto auto auto minmax(0, 1fr) auto; }
   .app.panemax .ide { display: none; }
 }
+
+/* ---------- room for the boss card ---------- */
+/* Every row of the card keeps its height. Squeezed to fit, the timer bar and the stage line (both overflow: hidden)
+   shrank to nothing and a two-line answer spilled out of its button over the next one. */
+.boss > * { flex: none; }
+.bpick { line-height: 1.35; }
+/*
+ * During a fight the editor box also takes the readout's, the goal's and the event line's rows, so every answer of a
+ * pick stage shows without scrolling (the stage timer runs, and a wrong answer or a timeout loses the fight). The rows
+ * keep their size underneath: the key, the scripts and the panel don't move, so a thumb still mashing the key when a
+ * stage changes lands on the key, never on an answer. The warning before a fight keeps the usual box.
+ */
+@media (max-width: 899px) {
+  .app > .ide:has(> .boss.fight) { grid-row: top-start / event-end; z-index: 2; }
+  .app:has(> .ide > .boss.fight) > :is(.top, .goal, .event) { visibility: hidden; }
+  /* Short pages: tighter chrome, so the hearing's question and all three answers fit as well. */
+  [data-fit~="short"] .boss.fight { gap: 3px; padding: 6px 10px 8px; }
+  [data-fit~="short"] .boss .bq2 { margin-top: 2px; padding: 4px 8px; font-size: 13px; line-height: 1.35; }
+  [data-fit~="short"] .boss .bdo { margin-top: 2px; }
+  [data-fit~="short"] .boss .bpick { min-height: 36px; margin: 1px 0; padding: 4px 8px; }
+  /* A question at the hearing says who is asking: its stage line gives the room to the answers. */
+  [data-fit~="tiny"] .boss:has(> .bq2) .bstages { display: none; }
+}
