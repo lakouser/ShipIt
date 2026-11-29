@@ -1,5 +1,5 @@
 import { hl } from './hl';
-import { CORP, FOUNDER, FUNDING, STACKS } from '../core/content';
+import { CORP, FUNDING, STACKS } from '../core/content';
 import { starBonus } from '../core/economy';
 import type { RaiseResult } from '../core/funding';
 import type { MajorResult } from '../core/major';
@@ -467,7 +467,7 @@ export function playMonopolySplash(e: MonopolySummary): Promise<void> {
         </div>
         <div class="mlog">
           ${ok('that is the true ending. the quarters carry on for as long as you like')}
-          ${ok(`or sell up: found a new company with x${FOUNDER.exitMul} output and a founder trait, from the quarter panel in ship`)}
+          ${ok(`or sell up for reputation: found a new company with a founder trait, under term sheets if you dare, from the quarter panel in ship`)}
         </div>
         <div class="mhint">press any key or tap to continue</div>
       </div>

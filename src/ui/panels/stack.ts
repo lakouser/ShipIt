@@ -1,5 +1,5 @@
 import { MASTERY, STACKS, type LanguageId } from '../../core/content';
-import { masteryLevel, masteryNext, masteryPerks, masteryTotal, nextMasteryPerk } from '../../core/mastery';
+import { masteryLabel, masteryLevel, masteryNext, masteryPerks, masteryTotal, nextMasteryPerk } from '../../core/mastery';
 import type { GameState } from '../../core/state';
 import { stackUnlocked } from '../../core/stacks';
 import { esc } from '../dom';
@@ -40,8 +40,8 @@ export function masteryLine(s: GameState, id: LanguageId): string {
   const learned = masteryPerks(s, id).map((p) => `${p.name}: ${p.rule}`);
   const next = masteryNext(s, id);
   const perk = nextMasteryPerk(s, id);
-  const coming = next ? `level ${level + 1} in ${next.left} release${next.left === 1 ? '' : 's'}${perk && perk.level === level + 1 ? `: ${perk.name} (${perk.rule})` : ''}` : 'nothing left to learn';
-  return [`mastery ${level}/${MASTERY.levels.length}`, ...learned, coming].join(' · ');
+  const coming = `level ${level + 1} in ${next.left} release${next.left === 1 ? '' : 's'}${perk && perk.level === level + 1 ? `: ${perk.name} (${perk.rule})` : ''}`;
+  return [`mastery ${masteryLabel(level)}`, ...learned, coming].join(' · ');
 }
 
 /** Every stack's mastery in one block, for more/stats: a line per stack the player has shipped in. */
@@ -53,8 +53,10 @@ export function masteryHtml(s: GameState): string {
     .map((st) => {
       const level = masteryLevel(s, st.id);
       const next = masteryNext(s, st.id);
-      return `<div class="chk"><span>${esc(st.name.toLowerCase())} <span class="ml">${'▮'.repeat(level)}${'▯'.repeat(MASTERY.levels.length - level)}</span></span><b>${next ? `${s.mastery[st.id]}/${next.at} releases` : 'mastered'}</b></div>`;
+      const top = MASTERY.levels.length;
+      const pips = `${'▮'.repeat(Math.min(level, top))}${'▯'.repeat(Math.max(0, top - level))}${level > top ? ` +${level - top}` : ''}`;
+      return `<div class="chk"><span>${esc(st.name.toLowerCase())} <span class="ml">${pips}</span></span><b>${s.mastery[st.id]}/${next.at} releases</b></div>`;
     })
     .join('');
-  return `<div class="cmd gap"><span><span class="ps">$</span> ls ~/.mastery</span><span class="aside">${hl(`+${Math.round(MASTERY.bonusPerLevel * total * 100)}% output`)}</span></div>${rows}<p class="caveat">${hl(`# every release teaches a little of the language it is written in. each level, in any stack, adds ${Math.round(MASTERY.bonusPerLevel * 100)}% to all output for good, and every level takes more releases than the last. a stack also teaches three things of its own, which apply to runs written in it.`)}</p>`;
+  return `<div class="cmd gap"><span><span class="ps">$</span> ls ~/.mastery</span><span class="aside">${hl(`+${Math.round(MASTERY.bonusPerLevel * total * 100)}% output`)}</span></div>${rows}<p class="caveat">${hl(`# every release teaches a little of the language it is written in. each level, in any stack, adds ${Math.round(MASTERY.bonusPerLevel * 100)}% to all output for good, and every level takes more releases than the last. a stack also teaches three things of its own, which apply to runs written in it. past level ${MASTERY.levels.length} there is no more to learn, but every doubling of its releases is one more level.`)}</p>`;
 }

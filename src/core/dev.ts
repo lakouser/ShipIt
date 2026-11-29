@@ -1,4 +1,5 @@
-import { CORP, FUNDING, ISSUES, RIVALS, SCRIPT_IDS, type IncidentKind } from './content';
+import { FUNDING, ISSUES, RIVALS, SCRIPT_IDS, type IncidentKind } from './content';
+import { quarterSeconds } from './corp';
 import { addDebt } from './debt';
 import { addLines } from './economy';
 import { grantScript } from './effects';
@@ -7,7 +8,7 @@ import { Decimal } from './num';
 import type { Rng } from './rng';
 import type { GameState, Incident } from './state';
 
-export type DevAction = 'lines' | 'stars' | 'bug' | 'incident' | 'sprint' | 'scripts' | 'quests' | 'unlock' | 'debt' | 'applicant' | 'boss' | 'mail' | 'warp' | 'issues' | 'quarter' | 'cash' | 'rfc' | 'pulls' | 'round' | 'rivals';
+export type DevAction = 'lines' | 'stars' | 'bug' | 'incident' | 'sprint' | 'scripts' | 'quests' | 'unlock' | 'debt' | 'applicant' | 'boss' | 'mail' | 'warp' | 'issues' | 'quarter' | 'cash' | 'rfc' | 'pulls' | 'round' | 'rivals' | 'monopoly' | 'rep' | 'oss';
 
 /** Developer shortcuts for testing. Returns a spawned incident, if any, so the game can announce it. */
 export function applyDev(s: GameState, action: DevAction, now: number, rng: Rng, incident?: IncidentKind): Incident | null {
@@ -48,7 +49,7 @@ export function applyDev(s: GameState, action: DevAction, now: number, rng: Rng,
       return null;
     case 'quarter':
       // Runs the quarter clock to its last second; the next tick closes it.
-      if (s.corp.ipoAt) s.corp.elapsed = Math.max(s.corp.elapsed, CORP.quarterMinutes * 60 - 0.001);
+      if (s.corp.ipoAt) s.corp.elapsed = Math.max(s.corp.elapsed, quarterSeconds(s) - 0.001);
       return null;
     case 'cash':
       s.corp.cash = Math.max(1e6, s.corp.cash * 10);
@@ -76,6 +77,18 @@ export function applyDev(s: GameState, action: DevAction, now: number, rng: Rng,
         s.corp.cash = Math.max(s.corp.cash, 1e30);
         s.corp.hearingRetryAt = 0;
       }
+      return null;
+    case 'monopoly':
+      // The true ending, so founding again can be tried: every rival bought.
+      for (const r of RIVALS) if (!s.market.acquired.includes(r.id)) s.market.acquired.push(r.id);
+      s.corp.monopolyAt ||= now;
+      return null;
+    case 'rep':
+      s.founder.rep += 50;
+      return null;
+    case 'oss':
+      // Every library a day older: a day's stars more.
+      for (const lib of s.founder.libraries) lib.since -= 24 * 3_600_000;
       return null;
     // Handled by the game, which announces them.
     case 'pulls':

@@ -1,16 +1,17 @@
 import { ASSUMED_TAPS_PER_SECOND, DEV_LEVELS, DEV_NAMES, ROLE_IDS, TEAM, TRAIT_IDS, type RoleId } from './content';
 import { teamSlots, typicalOutput } from './economy';
+import { hireTenure } from './founder';
 import { Decimal } from './num';
 import type { Rng } from './rng';
 import type { Developer, GameState } from './state';
 
 const pick = <T>(items: readonly T[], rng: Rng): T => items[Math.floor(rng() * items.length)];
 
-/** A new applicant with a name not on the team yet, a random trait and face. Everyone starts on features. */
+/** A new applicant with a name not on the team yet, a random trait and face. Everyone starts on features, junior unless the founder's network says otherwise. */
 function makeApplicant(s: GameState, rng: Rng): Developer {
   const taken = new Set(s.team.map((d) => d.name));
   const free = DEV_NAMES.filter((n) => !taken.has(n));
-  return { id: s.nextDevId++, name: pick(free.length ? free : DEV_NAMES, rng), trait: pick(TRAIT_IDS, rng), role: 'features', face: Math.floor(rng() * 8), xp: 0 };
+  return { id: s.nextDevId++, name: pick(free.length ? free : DEV_NAMES, rng), trait: pick(TRAIT_IDS, rng), role: 'features', face: Math.floor(rng() * 8), xp: hireTenure(s) };
 }
 
 /** Brings in the next applicant when one is due. */

@@ -89,6 +89,7 @@ export function renderSettings(game: Game, view: SettingsView): string {
       ${dev('debt', '+30 debt')}${dev('applicant', 'new applicant')}${dev('boss', 'boss incident')}${dev('mail', 'send mail')}
       ${dev('issues', 'file issues')}${dev('quarter', 'end quarter')}${dev('cash', 'cash x10')}
       ${dev('round', 'stars for the round')}${dev('rfc', 'finish rfc')}${dev('pulls', 'open pull requests')}${dev('rivals', 'buy all rivals but one')}
+      ${dev('monopoly', 'true ending')}${dev('rep', '+50 reputation')}${dev('oss', 'libraries +1 day')}
       ${dev('unlock', 'unlock tabs')}${dev('warp', '+1h away')}${dev('off', 'dev mode off')}
     </div></div>`;
   }

@@ -11,7 +11,7 @@ import { canPlan } from '../src/core/plans';
 import { rfcHours } from '../src/core/rfcs';
 import { deserialize, serialize, SAVE_VERSION } from '../src/core/save';
 import { buildLeft, buildSeconds, canShip, linesForStars, shippedForStars, starsAvailable } from '../src/core/ship';
-import type { GameState } from '../src/core/state';
+import { newFounder, type GameState } from '../src/core/state';
 import { devLevel, devTitle, promotionProgress } from '../src/core/team';
 import { reserveLines } from '../src/core/workflows';
 import { fixedRng, testGame } from './helpers';
@@ -480,7 +480,7 @@ describe('saves from before v0.8', () => {
     expect(back.market.rep).toEqual({});
     expect(back.market.awards).toEqual([]);
     expect(back.corp.plan).toBeNull();
-    expect(back.founder).toEqual({ exits: 0, traits: [], industry: 'devtools', played: ['devtools'] });
+    expect(back.founder).toEqual(newFounder());
     expect(JSON.parse(serialize(back, t.now)).v).toBe(SAVE_VERSION);
   });
 
@@ -494,7 +494,7 @@ describe('saves from before v0.8', () => {
       s.mastery = { ts: 12, hs: 3 };
       s.market.rep = { game: { n: 4, score: 4.25 } };
       s.market.awards = ['game'];
-      s.founder = { exits: 1, traits: ['hacker'], industry: 'health', played: ['devtools', 'health'] };
+      s.founder = { ...newFounder(), exits: 1, traits: ['hacker'], industry: 'health', played: ['devtools', 'health'], rep: 25 };
       s.team = [{ id: 1, name: 'ada', trait: 'tidy', role: 'refactor', face: 1, xp: 4321 }];
       s.stats.promotions = 3;
       s.stats.plans = 2;
@@ -517,7 +517,7 @@ describe('saves from before v0.8', () => {
     (junk.corp as Record<string, unknown>).plan = 'layoffs';
     (junk.market as Record<string, unknown>).rep = { game: { n: 3, score: 99 }, toaster: { n: 5, score: 4 } };
     (junk.market as Record<string, unknown>).awards = ['toaster', 'cli'];
-    (junk.founder as Record<string, unknown>).industry = 'crypto';
+    (junk.founder as Record<string, unknown>).industry = 'toaster';
     const cleaned = deserialize(JSON.stringify(junk), t.now)!;
     expect(cleaned.reserveS).toBe(0);
     expect(cleaned.mastery).toEqual({ py: 2 });

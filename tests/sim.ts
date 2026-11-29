@@ -21,7 +21,8 @@ import { devLevel, hireCost, teamFull } from '../src/core/team';
 import { reserveLines } from '../src/core/workflows';
 import { masteryLevel } from '../src/core/mastery';
 import { challengeLevel } from '../src/core/mods';
-import { BUILD, STACKS, TEAM } from '../src/core/content';
+import { BUILD, CHALLENGE, FOUNDER_TREE, MASTERY, STACKS, TEAM, type FounderTraitId, type IndustryId, type TermId } from '../src/core/content';
+import { canFound, founderUnlocked, heatOf, industriesOpen, maxHeat, nodeCost, nodeStatus, termsOpen, traitsPerFounding } from '../src/core/founder';
 
 /** The simulator always plays by the real build times, whatever a unit test in the same file switched them to. */
 const REAL_BUILD = { ...BUILD };
@@ -58,6 +59,24 @@ export interface SimOptions {
   segment?: SegmentId;
   /** Stop early once this holds (checked once a simulated minute). */
   until?: (s: GameState) => boolean;
+  /**
+   * After the true ending, sell up and found the next company (engaged bots only): the bot buys the founder tree's
+   * cheapest node whenever it can, and founds each company under term sheets worth FOUNDER_HEAT_STEP more heat than the
+   * last, in an industry it hasn't sold yet if there is one (default false: the run carries on at the monopoly).
+   */
+  found?: boolean;
+}
+
+/** A company the bot played, from its founding: when it went public and owned the chart (minutes into the run). */
+export interface SimCompany {
+  start: number;
+  industry: IndustryId;
+  heat: number;
+  terms: TermId[];
+  ipo: number | null;
+  monopoly: number | null;
+  /** Reputation the sale paid (set when the next company is founded). */
+  rep: number | null;
 }
 
 export interface SimReport {
@@ -72,6 +91,13 @@ export interface SimReport {
   news: { minute: number; what: string }[];
   /** The longest stretch without anything new before the IPO, and where it ends. */
   longestWait: { minutes: number; until: string; from: number };
+  /** The same after the first true ending (the long game), to the end of the run. */
+  longestWaitLate: { minutes: number; until: string; from: number };
+  /** Every company played (with `found`, more than one). */
+  companies: SimCompany[];
+  /** The founder tree as the run ended: level by node, and reputation earned in all. */
+  tree: Record<string, number>;
+  rep: number;
   finalPerSecond: string;
   finalPerTap: string;
   lifetime: string;
@@ -92,6 +118,32 @@ export interface SimReport {
 export const ENGAGED_PROJECTS: ProjectId[] = ['game', 'startup', 'os', 'cli', 'enterprise', 'webapp'];
 /** The engaged bot's stacks: it taps a lot, so typing first. */
 export const ENGAGED_STACKS: LanguageId[] = ['py', 'rs', 'ts', 'go'];
+
+const CHALLENGE_TOP = CHALLENGE.maxLevel;
+
+/** How much more heat the bot founds each company at than the last: 0 for the first sold, then 2, 4, 6... */
+export const FOUNDER_HEAT_STEP = 2;
+/** The order the bot signs term sheets in, easiest for it first. */
+const BOT_TERMS: TermId[] = ['strict', 'fickle', 'activist', 'legacy', 'bidding', 'cloud', 'remote', 'down', 'critics', 'lockup', 'skeleton', 'nodot'];
+const BOT_TRAITS: FounderTraitId[] = ['operator', 'hacker', 'storyteller', 'bootstrapper'];
+const BOT_INDUSTRIES: IndustryId[] = ['ai', 'fintech', 'games', 'health', 'social', 'crypto', 'gov', 'devtools'];
+
+/** The bot's next company: traits in turn, an industry not sold yet (else the one with the lowest record), and terms up to its target heat. */
+function foundNext(game: Game): boolean {
+  const s = game.state;
+  const n = s.founder.exits;
+  const open = industriesOpen(s).map((i) => i.id);
+  const fresh = BOT_INDUSTRIES.find((id) => open.includes(id) && !s.founder.records[id] && id !== s.founder.industry);
+  const industry = fresh ?? [...BOT_INDUSTRIES].filter((id) => open.includes(id)).sort((a, b) => (s.founder.records[a]?.heat ?? 0) - (s.founder.records[b]?.heat ?? 0))[0];
+  const target = Math.min(maxHeat(s), FOUNDER_HEAT_STEP * (n + 1));
+  const terms: TermId[] = [];
+  for (const id of BOT_TERMS) {
+    if (heatOf(terms) >= target) break;
+    if (termsOpen(s).some((t) => t.id === id)) terms.push(id);
+  }
+  const second = traitsPerFounding(s) > 1 ? BOT_TRAITS[(n + 1) % BOT_TRAITS.length] : undefined;
+  return game.foundStartup(BOT_TRAITS[n % BOT_TRAITS.length], industry, { terms, second });
+}
 
 /** How good a board is to a bot that taps and automates about equally: output, stars (twice over), prices. */
 function boardScore(board: (ServiceId | null)[], slots: number): number {
@@ -148,7 +200,7 @@ function optionScore(o: MailOption): number {
  * ships when the payoff is worth it and spends stars on the cheapest perk. With `engaged`, it
  * also plays every other system.
  */
-export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gain', fraction: 0.75 }, resets = true, engaged = false, projects = ENGAGED_PROJECTS, stacks = ENGAGED_STACKS, testBudget = 0.1, segment = 'dev', until }: SimOptions): SimReport {
+export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gain', fraction: 0.75 }, resets = true, engaged = false, projects = ENGAGED_PROJECTS, stacks = ENGAGED_STACKS, testBudget = 0.1, segment = 'dev', until, found = false }: SimOptions): SimReport {
   Object.assign(BUILD, REAL_BUILD);
   let now = 0;
   const rng = seededRng(seed);
@@ -161,7 +213,9 @@ export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gai
   const report: SimReport = {
     ships: [], raises: [], majors: [], quarters: [], acquisitions: [], finalStars: 0, unlocks: {}, news: [], longestWait: { minutes: 0, until: '', from: 0 },
     finalPerSecond: '', finalPerTap: '', lifetime: '', achievements: 0, quests: 0, milestones: 0, topUpgrade: '', perks: {}, timeline: [], team: [], challengeBest: {}, mastery: {},
+    longestWaitLate: { minutes: 0, until: '', from: 0 }, companies: [{ start: 0, industry: 'devtools', heat: 0, terms: [], ipo: null, monopoly: null, rep: null }], tree: {}, rep: 0,
   };
+  const company = () => report.companies[report.companies.length - 1];
   const firsts = new Set<string>();
   const first = (what: string) => {
     if (firsts.has(what)) return;
@@ -181,7 +235,23 @@ export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gai
     if (e.type === 'workflowUnlocked') first(`workflow ${e.workflow.file}`);
     if (e.type === 'raised') first(`round ${e.result.name}`);
     if (e.type === 'raised' && e.result.round === RULES.unlockRound) first('rules');
-    if (e.type === 'monopoly') first('monopoly');
+    if (e.type === 'monopoly') {
+      first('monopoly');
+      company().monopoly ??= minute();
+    }
+    if (e.type === 'raised' && e.result.round === FUNDING.maxRounds) company().ipo ??= minute();
+    // The long game: what is new after the first ending.
+    if (e.type === 'founded') {
+      company().rep = e.result.exit.rep;
+      report.companies.push({ start: minute(), industry: s.founder.industry, heat: heatOf(s.founder.terms), terms: [...s.founder.terms], ipo: null, monopoly: null, rep: null });
+      first(`industry ${s.founder.industry}`);
+      for (const t of s.founder.terms) first(`term ${t}`);
+      if (e.result.record) first(`record heat ${heatOf(s.founder.terms)} in ${e.result.library.industry}`);
+    }
+    if (e.type === 'founderNode') first(`node ${e.node.id} ${e.node.maxLevel === Infinity ? '' : e.level}`);
+    if (e.type === 'libraryLevel') first(`library ${s.founder.libraries.indexOf(e.level.library) + 1} level ${e.level.level}`);
+    if (e.type === 'mastery' && e.level > MASTERY.levels.length) first(`mastery ${e.level}`);
+    if (e.type === 'shipped' && e.result.challenge?.done && e.result.challenge.level > CHALLENGE_TOP) first(`challenge level ${e.result.challenge.level}`);
     if (e.type === 'rfcAdopted') first('an rfc adopted');
     if (e.type === 'majorCut') first('major versions');
     if (e.type === 'bossIncoming') first('boss incidents');
@@ -237,6 +307,13 @@ export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gai
     }
 
     if (engaged) playEngaged(game, now, botRng, testBudget, segment);
+    if (engaged && found) {
+      if (founderUnlocked(s)) for (let guard = 0; guard < 10; guard++) {
+        const cheapest = FOUNDER_TREE.filter((x) => nodeStatus(s, x) === 'affordable').sort((a, b) => nodeCost(s, a) - nodeCost(s, b))[0];
+        if (!cheapest || !game.buyFounderNode(cheapest.id)) break;
+      }
+      if (canFound(s) && !s.boss) foundNext(game);
+    }
     // Issues: the engaged bot closes them every few minutes, the official bot once the queue is full.
     if (s.issues.open.length >= (engaged ? 3 : ISSUES.max)) game.triage();
 
@@ -295,6 +372,17 @@ export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gai
     const gap = marks[i].minute - marks[i - 1].minute;
     if (gap > report.longestWait.minutes) report.longestWait = { minutes: Math.round(gap * 10) / 10, until: marks[i].what, from: marks[i - 1].minute };
   }
+  // The long game: the longest wait between firsts from the first true ending to the end of the run.
+  const ending = report.news.find((n) => n.what === 'monopoly')?.minute;
+  if (ending !== undefined) {
+    const late = [{ minute: ending, what: 'the true ending' }, ...report.news.filter((n) => n.minute > ending), { minute: minutes, what: 'end of run' }];
+    for (let i = 1; i < late.length; i++) {
+      const gap = late[i].minute - late[i - 1].minute;
+      if (gap > report.longestWaitLate.minutes) report.longestWaitLate = { minutes: Math.round(gap * 10) / 10, until: late[i].what, from: late[i - 1].minute };
+    }
+  }
+  report.tree = { ...s.founder.tree };
+  report.rep = s.founder.rep;
   report.finalPerSecond = fmt(perSecond(s, now));
   report.finalPerTap = fmt(perTap(s, now));
   report.finalStars = s.stars;

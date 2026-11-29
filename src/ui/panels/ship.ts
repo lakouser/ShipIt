@@ -1,8 +1,8 @@
-import { AUTOMATION, BUILD, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, FOUNDER, FOUNDER_TRAITS, FUNDING, INDUSTRIES, MAJOR, PERKS, PLANS, REPUTATION, ROADMAP, ROUNDS, RULE_ACTIONS, RULE_TRIGGERS, RULES, SEGMENTS, SHIP, STACKS, WORKFLOWS, type FounderTraitId, type IndustryId, type LanguageId, type PerkBranch, type PlanId, type ProjectDef, type ProjectId } from '../../core/content';
-import { corpMultiplier, quarterLeft, quarterProjection, planCost, quarterRunRate } from '../../core/corp';
+import { AUTOMATION, BUILD, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, FOUNDER_TRAITS, FUNDING, INDUSTRIES, MAJOR, PERKS, PLANS, REP, REPUTATION, ROADMAP, ROUNDS, RULE_ACTIONS, RULE_TRIGGERS, RULES, SEGMENTS, SHIP, STACKS, WORKFLOWS, type FounderTraitId, type IndustryId, type LanguageId, type PerkBranch, type PlanId, type ProjectDef, type ProjectId, type TermId } from '../../core/content';
+import { corpMultiplier, quarterLeft, quarterProjection, quarterSeconds, planCost, quarterRunRate } from '../../core/corp';
 import { coverage } from '../../core/coverage';
 import { companyLevel, projectOf, starBonus } from '../../core/economy';
-import { canFound, industryOf } from '../../core/founder';
+import { canFound, exitValue, findTerm, heatOf, industriesOpen, industryOf, termsOpen, traitsPerFounding } from '../../core/founder';
 import { canRaise, companyPerkCost, companyPerkStatus, equityAvailable, equityFor, roundName, starsForNextRound } from '../../core/funding';
 import type { Game } from '../../core/game';
 import { findChallenge, majorsUnlocked, starsForNextXp, xpAvailable } from '../../core/major';
@@ -224,7 +224,7 @@ export const dotfilesHelp = (): string =>
   hl(`stars from shipping buy dotfiles perks, kept through every release. each star still adds ${Math.round(SHIP.bonusPerStar * 100)}% output after you spend it. a funding round or a major version resets dotfiles. .zshrc has no cap: x1.1 all output per level, each level twice the price.`);
 
 /** A star-priced button: filled as stars come in, like the line-priced ones. */
-function starButton(btn: HTMLButtonElement, status: string, have: number, cost: number, label: string, price: string): void {
+export function starButton(btn: HTMLButtonElement, status: string, have: number, cost: number, label: string, price: string): void {
   btn.disabled = status !== 'affordable';
   btn.classList.toggle('ok', status === 'affordable');
   btn.style.setProperty('--p', `${status === 'affordable' || status === 'maxed' ? 0 : Math.min(100, (have / Math.max(1, cost)) * 100).toFixed(1)}%`);
@@ -366,35 +366,58 @@ function earnings(game: Game, plan: PlanId | null): string {
     <div class="grp"># last quarters</div>${reports}`;
 }
 
-/** What the round panel remembers about founding again: the trait and the industry picked, and whether the button is armed. */
+/** What the round panel remembers about founding again: the traits, industry and term sheets picked, and whether the button is armed. */
 export interface FoundView {
   trait: FounderTraitId | null;
+  /** The second trait, with the founder tree's `cotrait` node. */
+  second: FounderTraitId | null;
   industry: IndustryId | null;
+  terms: TermId[];
   armed: boolean;
 }
 
-/** After the true ending: sell up and found a new company, with a trait. */
+export const newFoundView = (): FoundView => ({ trait: null, second: null, industry: null, terms: [], armed: false });
+
+/** After the true ending: sell up and found a new company, with a trait (two with the tree), in an industry, under term sheets. */
 function foundHtml(game: Game, view: FoundView): string {
   const s = game.state;
   if (!canFound(s)) return '';
+  const exit = exitValue(s);
   const picked = FOUNDER_TRAITS.find((t) => t.id === view.trait);
-  const industry = INDUSTRIES.find((i) => i.id === view.industry);
-  const industries = INDUSTRIES.map((i) => `<button class="pj" role="radio" data-industry="${i.id}" aria-checked="${i.id === view.industry}">${esc(i.name.toLowerCase())}${s.founder.played.includes(i.id) ? '' : ' <small>new</small>'}</button>`).join('');
-  const ready = !!picked && !!industry;
+  const second = FOUNDER_TRAITS.find((t) => t.id === view.second);
+  const two = traitsPerFounding(s) > 1;
+  const open = industriesOpen(s);
+  const industry = open.find((i) => i.id === view.industry);
+  const industries = INDUSTRIES.map((i) =>
+    open.includes(i)
+      ? `<button class="pj" role="radio" data-industry="${i.id}" aria-checked="${i.id === view.industry}">${esc(i.name.toLowerCase())}${s.founder.records[i.id] ? ` <small>heat ${s.founder.records[i.id]!.heat}</small>` : s.founder.played.includes(i.id) ? '' : ' <small>new</small>'}</button>`
+      : `<button class="pj lk" disabled title="opens in more/founder">${esc(i.name.toLowerCase())} <small>locked</small></button>`,
+  ).join('');
   const chips = FOUNDER_TRAITS.map((t) => `<button class="pj" role="radio" data-trait="${t.id}" aria-checked="${t.id === view.trait}">${esc(t.name)}</button>`).join('');
+  const seconds = FOUNDER_TRAITS.map((t) => `<button class="pj" role="radio" data-second="${t.id}" aria-checked="${t.id === view.second}"${t.id === view.trait ? ' disabled' : ''}>${esc(t.name)}</button>`).join('');
+  const terms = termsOpen(s);
+  const heat = heatOf(view.terms);
+  const termChips = terms.map((t) => `<button class="pj" role="checkbox" data-term="${t.id}" aria-checked="${view.terms.includes(t.id)}">${esc(t.name)} <small>+${t.heat}</small></button>`).join('');
+  const signed = view.terms.map((id) => findTerm(id)).filter((t) => !!t);
+  const ready = !!picked && !!industry && (!two || (!!second && second !== picked));
+  const what = ready ? `found a ${esc(industry!.name.toLowerCase())} startup${heat ? ` at heat ${heat}` : ''}` : two ? 'pick two traits and an industry first' : 'pick a trait and an industry first';
   return `<div class="cmd gap"><span><span class="ps">$</span> ./found-a-new-startup.sh</span><span class="aside">exit ${s.founder.exits + 1}</span></div>
     <div class="pr fund"><div class="prh">
       <h3>Sell up and start again</h3>
-      <div class="rules">${hl(`the chart is yours: there is nothing left to buy. found a new company with x${FOUNDER.exitMul} output for good and one trait. you keep your trophies and the stats behind them, adopted rfcs, stack mastery, the workflows earned by shipping and every trait from before. everything the company was starts over, in the industry you pick, by that industry's rules.`)}</div>
+      <div class="chk"><span>this company sells for</span><b class="h h-star">${exit.rep} reputation</b></div>
+      <div class="rules">${hl(`the chart is yours: there is nothing left to buy. sell it for reputation (${REP.base}, ${Math.round(REP.perHeat * 100)}% more per point of heat it was founded at${exit.first ? ', and half again as the first sold in its industry' : ''}) and it is open-sourced as a library. from the next one on, every round, the ipo, every rival bought and every quarter beaten pay reputation too. found the next with ${two ? 'two traits' : 'one trait'}. you keep your trophies and the stats behind them, adopted rfcs, stack mastery, the workflows earned by shipping, every trait from before and everything in more/founder. everything the company was starts over, in the industry you pick, by its rules and the term sheets you sign.`)}</div>
     </div>
     <div class="proj" role="radiogroup" aria-label="Founder trait"><div class="cm">you start the next one as</div><div class="pjs">${chips}</div>
       <small>${picked ? hl(picked.rule) : 'pick a trait'}</small></div>
+    ${two ? `<div class="proj" role="radiogroup" aria-label="Second trait"><div class="cm">and as</div><div class="pjs">${seconds}</div><small>${second ? hl(second.rule) : 'pick a second trait'}</small></div>` : ''}
     <div class="proj" role="radiogroup" aria-label="Industry"><div class="cm">the next company makes</div><div class="pjs">${industries}</div>
       <small>${industry ? hl(`${industry.blurb.toLowerCase()} · ${industry.rules.join(' · ')}`) : 'pick an industry'}</small></div>
-    <button class="shipbtn${view.armed ? ' arm' : ready ? ' ready' : ''}" data-found${ready ? '' : ' disabled'}>${view.armed ? 'confirm: this company ends here. found the next one?' : ready ? `found a ${esc(industry!.name.toLowerCase())} startup as ${esc(picked!.name)}` : 'pick a trait and an industry first'}</button></div>`;
+    <div class="proj" role="group" aria-label="Term sheets"><div class="cm">term sheets to sign · heat <b class="h h-star">${heat}</b> · reputation x${fmt(1 + REP.perHeat * heat)}</div><div class="pjs">${termChips}</div>
+      <small>${signed.length ? hl(signed.map((t) => `${t!.name}: ${t!.rule}`).join(' · ')) : 'optional: each makes the next company harder for its whole life, and pays for it when it sells'}</small></div>
+    <button class="shipbtn${view.armed ? ' arm' : ready ? ' ready' : ''}" data-found${ready ? '' : ' disabled'}>${view.armed ? 'confirm: this company ends here. found the next one?' : what}</button></div>`;
 }
 
-export function renderRound(game: Game, stack: LanguageId | null = null, found: FoundView = { trait: null, industry: null, armed: false }, plan: PlanId | null = null): string {
+export function renderRound(game: Game, stack: LanguageId | null = null, found: FoundView = newFoundView(), plan: PlanId | null = null): string {
   const s = game.state;
   const public_ = s.round >= FUNDING.maxRounds;
   let html = '';
@@ -429,7 +452,7 @@ export const roundKey = (game: Game): string => `${game.state.round}|${fundingVi
 export const roundHelp = (game: Game): string =>
   game.state.round >= FUNDING.maxRounds
     ? hl(
-        `every ${CORP.quarterMinutes} minutes of play is a quarter (time away doesn't run the clock, but its revenue still comes in). each user brings in $${CORP.revenuePerUser} a quarter. the board's guidance is the last quarter's revenue (or the run rate, if higher) plus ${Math.round((CORP.growth - 1) * 100)}%, and ${Math.round(CORP.streakStep * 100)}% more for every beat in a row; while users are still multiplying it expects ${Math.round(CORP.trendWeight * 100)}% of last quarter's growth to carry on instead (up to ${CORP.trendCap} times the run rate). once a quarter you can pick a plan: raise prices to make the number, pay for marketing, or buy back shares. a beat raises the stock and adds ${Math.round(CORP.beatBonus * 100)}% to all output for good; a miss only costs the stock. cash buys rivals in co/market, cheaper when the stock is high.`,
+        `every ${fmt(Math.round((quarterSeconds(game.state) / 60) * 10) / 10)} minutes of play is a quarter (time away doesn't run the clock, but its revenue still comes in). each user brings in $${CORP.revenuePerUser} a quarter. the board's guidance is the last quarter's revenue (or the run rate, if higher) plus ${Math.round((CORP.growth - 1) * 100)}%, and ${Math.round(CORP.streakStep * 100)}% more for every beat in a row; while users are still multiplying it expects ${Math.round(CORP.trendWeight * 100)}% of last quarter's growth to carry on instead (up to ${CORP.trendCap} times the run rate). once a quarter you can pick a plan: raise prices to make the number, pay for marketing, or buy back shares. a beat raises the stock and adds ${Math.round(CORP.beatBonus * 100)}% to all output for good; a miss only costs the stock. cash buys rivals in co/market, cheaper when the stock is high.`,
       )
     : hl(
         `a round resets stars, dotfiles, releases and packages. you keep the team, achievements, TODO bonuses and scripts, and get x${FUNDING.outputPerRound} output for good, equity for company perks, new packages, and a rewrite in the stack you pick: each has its own rules, for the whole run. rounds go seed, series a, b, c, then the ipo.`,

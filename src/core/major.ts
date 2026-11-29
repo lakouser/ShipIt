@@ -1,5 +1,5 @@
 import { CHALLENGE, CHALLENGES, MAJOR, SHIP, SKILL_VALUES, SKILLS, type ChallengeDef, type ChallengeId, type LanguageId, type SkillDef } from './content';
-import { challengeLevel, skillLevel } from './mods';
+import { challengeCap, challengeLevel, skillLevel } from './mods';
 import type { Decimal } from './num';
 import { perkCost } from './perks';
 import type { Rng } from './rng';
@@ -125,8 +125,8 @@ export function challengeGoal(s: GameState, id?: ChallengeId): Decimal {
   return shippedForStars(Math.ceil(curve * (1 + gain))).sub(s.shipped).max(SHIP.minRelease);
 }
 
-/** True while a challenge can still be cleared again (up to CHALLENGE.maxLevel times). */
-export const challengeOpen = (s: GameState, id: ChallengeId): boolean => challengeLevel(s, id) < CHALLENGE.maxLevel;
+/** True while a challenge can still be cleared again (up to CHALLENGE.maxLevel times; far more after a company is sold). */
+export const challengeOpen = (s: GameState, id: ChallengeId): boolean => challengeLevel(s, id) < challengeCap(s);
 
 /**
  * Restarts the current release under a challenge's restriction. Ship it with at least the goal for the reward (or the

@@ -1,7 +1,7 @@
 import { CHALLENGE, CHALLENGES, COST_GROWTH, MAJOR, RFC, SKILL_VALUES, STACKS, type ChallengeId, type Mods, type StackDef } from './content';
-import { founderParts } from './founder';
+import { founderParts, founderSignature } from './founder';
 import { infraParts } from './infra';
-import { masteryParts, masterySignature } from './mastery';
+import { masteryParts } from './mastery';
 import { rfcDone } from './rfcs';
 import { roadmapMods } from './roadmap';
 import type { GameState } from './state';
@@ -10,6 +10,7 @@ const neutral = (): Mods => ({
   tapMul: 1, autoMul: 1, allMul: 1, costGrowth: COST_GROWTH, costMul: 1, critAdd: 0,
   sprintReward: 1, bugReward: 1, starGain: 1, maxTier: Infinity, dotfiles: true,
   debtMul: 1, coverageMul: 1, churnMul: 1, usersMul: 1, revenueMul: 1,
+  roundMul: 1, guidanceMul: 1, acquireMul: 1, buildMul: 1, teamCap: Infinity, reviewAdd: 0, stockMul: 1, beatMul: 1, quarterMul: 1,
 });
 
 function apply(m: Mods, part: Partial<Mods>): void {
@@ -26,6 +27,15 @@ function apply(m: Mods, part: Partial<Mods>): void {
   m.churnMul *= part.churnMul ?? 1;
   m.usersMul *= part.usersMul ?? 1;
   m.revenueMul *= part.revenueMul ?? 1;
+  m.roundMul *= part.roundMul ?? 1;
+  m.guidanceMul *= part.guidanceMul ?? 1;
+  m.acquireMul *= part.acquireMul ?? 1;
+  m.buildMul *= part.buildMul ?? 1;
+  m.reviewAdd += part.reviewAdd ?? 0;
+  m.stockMul *= part.stockMul ?? 1;
+  m.beatMul *= part.beatMul ?? 1;
+  m.quarterMul *= part.quarterMul ?? 1;
+  if (part.teamCap !== undefined) m.teamCap = Math.min(m.teamCap, part.teamCap);
   if (part.costGrowth !== undefined) m.costGrowth = part.costGrowth;
   if (part.maxTier !== undefined) m.maxTier = Math.min(m.maxTier, part.maxTier);
   if (part.dotfiles === false) m.dotfiles = false;
@@ -35,11 +45,12 @@ function apply(m: Mods, part: Partial<Mods>): void {
 const scaled = (x: number | undefined, strength: number): number | undefined => (x === undefined ? undefined : 1 + (x - 1) * strength);
 
 /**
- * A challenge's reward at a level: the first clear's reward, plus CHALLENGE.repeatStrength of it for each clear after.
+ * A challenge's reward at a level: the first clear's reward, plus CHALLENGE.repeatStrength of it for each clear after,
+ * up to CHALLENGE.maxLevel; then CHALLENGE.beyondStrength for each clear past it (open once a company has been sold).
  * Only multipliers scale; anything else is the first clear's.
  */
 export function challengeReward(c: (typeof CHALLENGES)[number], level: number): Partial<Mods> {
-  const strength = 1 + CHALLENGE.repeatStrength * Math.max(0, Math.min(CHALLENGE.maxLevel, level) - 1);
+  const strength = 1 + CHALLENGE.repeatStrength * Math.max(0, Math.min(CHALLENGE.maxLevel, level) - 1) + CHALLENGE.beyondStrength * Math.max(0, level - CHALLENGE.maxLevel);
   const r = c.rewardMods;
   return {
     ...r,
@@ -54,6 +65,9 @@ export function challengeReward(c: (typeof CHALLENGES)[number], level: number): 
 
 export const skillLevel = (s: GameState, id: string): number => s.skills[id] ?? 0;
 
+/** How many times a challenge can be cleared: CHALLENGE.maxLevel, or far more once the founder has sold a company. */
+export const challengeCap = (s: GameState): number => (s.founder.exits > 0 ? CHALLENGE.founderMaxLevel : CHALLENGE.maxLevel);
+
 /** Times a challenge has been cleared (0 if never). */
 export const challengeLevel = (s: GameState, id: ChallengeId): number => s.challengeLevels[id] ?? (s.challengesDone.includes(id) ? 1 : 0);
 
@@ -61,39 +75,50 @@ export const challengeLevel = (s: GameState, id: ChallengeId): number => s.chall
 export const stackOf = (s: GameState): StackDef => STACKS.find((x) => x.id === s.stack) ?? STACKS[0];
 
 /* mods() is asked for on every output and price calculation, so its answer is kept until something it reads changes. */
-const SIG = 18;
+const SIG = 26;
 let memoState: GameState | null = null;
 let memoBoard: unknown = null;
 let memoSig = new Float64Array(SIG);
 let nextSig = new Float64Array(SIG);
 let memoMods: Mods = neutral();
 
-/** Everything mods() reads from the state, as numbers (the board's parts are compared by identity, separately). */
+/** Two letters of an id as a number: enough to tell every stack, challenge and industry apart. */
+const code = (id: string): number => id.charCodeAt(0) * 256 + (id.charCodeAt(1) || 0);
+
+/**
+ * Everything mods() reads from the state, as numbers (the board's parts are compared by identity, separately). It runs
+ * on every call, so it reads fields directly rather than looping through definitions.
+ */
 function signature(s: GameState, out: Float64Array): void {
-  let levels = 0;
-  for (let i = 0; i < CHALLENGES.length; i++) levels = levels * (CHALLENGE.maxLevel + 1) + challengeLevel(s, CHALLENGES[i].id);
+  const lv = s.challengeLevels;
   const sh = s.roadmap.shares;
-  out[0] = levels;
-  let challenge = 0;
-  if (s.challenge) for (let i = 0; i < CHALLENGES.length; i++) if (CHALLENGES[i].id === s.challenge.id) challenge = i + 1;
-  let stack = 0;
-  for (let i = 0; i < STACKS.length; i++) if (STACKS[i].id === s.stack) stack = i;
-  out[1] = challenge;
-  out[2] = stack;
-  out[3] = s.unlocked.roadmap ? 1 : 0;
-  out[4] = sh.dev;
-  out[5] = sh.biz;
-  out[6] = sh.fun;
-  out[7] = s.founder.exits;
-  out[8] = s.founder.traits.length;
-  out[9] = s.contribBonus;
-  out[10] = s.skills.tenx ?? 0;
-  out[11] = s.skills.pairing ?? 0;
-  out[12] = s.xp;
-  out[13] = s.rfc.done.length;
-  out[14] = masterySignature(s);
-  out[15] = s.founder.played.length;
-  out[16] = s.founder.industry.length * 31 + s.founder.industry.charCodeAt(0);
+  const m = s.mastery;
+  out[0] = lv.legacy ?? 0;
+  out[1] = lv.cidown ?? 0;
+  out[2] = lv.keyboard ?? 0;
+  out[3] = lv.solo ?? 0;
+  out[4] = lv.clean ?? 0;
+  out[5] = s.challengesDone.length;
+  out[6] = s.challenge ? code(s.challenge.id) : 0;
+  out[7] = code(s.stack);
+  out[8] = s.unlocked.roadmap ? 1 : 0;
+  out[9] = sh.dev;
+  out[10] = sh.biz;
+  out[11] = sh.fun;
+  out[12] = s.contribBonus;
+  out[13] = s.skills.tenx ?? 0;
+  out[14] = s.skills.pairing ?? 0;
+  out[15] = s.xp;
+  out[16] = s.rfc.done.length;
+  out[17] = m.ts ?? 0;
+  out[18] = m.py ?? 0;
+  out[19] = m.go ?? 0;
+  out[20] = m.rs ?? 0;
+  out[21] = m.hs ?? 0;
+  out[22] = m.cob ?? 0;
+  out[23] = s.founder.played.length;
+  out[24] = code(s.founder.industry);
+  out[25] = founderSignature(s);
 }
 
 /**

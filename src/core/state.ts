@@ -1,17 +1,17 @@
-import { AUTOMATION, BUGS, INCIDENTS, INFRA, MARKET, type BossKind, type ChallengeId, type EffectId, type ForkId, type ForkPolicy, type FounderTraitId, type IndustryId, type IssueKind, type LanguageId, type PatternId, type PlanId, type ProjectId, type PullId, type RfcId, type RoleId, type RuleAction, type RuleTrigger, type SegmentId, type ServiceId, type TraitId, type WorkflowId } from './content';
+import { AUTOMATION, BUGS, INCIDENTS, INFRA, MARKET, type BossKind, type ChallengeId, type EffectId, type ForkId, type ForkPolicy, type FounderNodeId, type FounderTraitId, type IndustryId, type IssueKind, type LanguageId, type PatternId, type PlanId, type ProjectId, type PullId, type RfcId, type RoleId, type RuleAction, type RuleTrigger, type SegmentId, type ServiceId, type TermId, type TraitId, type WorkflowId } from './content';
 import { D, type Decimal } from './num';
 
 export type BuyAmount = 1 | 10 | 'max';
 /**
  * The panel being shown. The tmux bar groups them into five windows (see src/ui/nav.ts): pkgs; work
  * (sprints, todo, tests, rfcs); ship (ship, dotfiles, auto, major, round); co (team, mail, issues, market); more
- * (man, trophies, stats, settings). pkgs holds what the product is made of: packages, the architecture board (infra)
- * and the roadmap (features).
+ * (founder, man, trophies, stats, settings). pkgs holds what the product is made of: packages, the architecture board
+ * (infra) and the roadmap (features). The founder panel (the tree, open source and records) opens with the true ending.
  */
 export type Tab =
   | 'upgrades' | 'infra' | 'sprints' | 'todo' | 'tests' | 'rfcs' | 'ship' | 'dotfiles' | 'auto' | 'major' | 'round'
-  | 'team' | 'mail' | 'issues' | 'roadmap' | 'market' | 'man' | 'trophies' | 'stats' | 'settings';
-export const TABS: readonly Tab[] = ['upgrades', 'infra', 'sprints', 'todo', 'tests', 'rfcs', 'ship', 'dotfiles', 'auto', 'major', 'round', 'team', 'mail', 'issues', 'roadmap', 'market', 'man', 'trophies', 'stats', 'settings'];
+  | 'team' | 'mail' | 'issues' | 'roadmap' | 'market' | 'founder' | 'man' | 'trophies' | 'stats' | 'settings';
+export const TABS: readonly Tab[] = ['upgrades', 'infra', 'sprints', 'todo', 'tests', 'rfcs', 'ship', 'dotfiles', 'auto', 'major', 'round', 'team', 'mail', 'issues', 'roadmap', 'market', 'founder', 'man', 'trophies', 'stats', 'settings'];
 export type Notation = 'suffix' | 'sci';
 export type Skin = 'pine' | 'phosphor' | 'amber' | 'paper';
 
@@ -214,6 +214,26 @@ export interface Rule {
   on: boolean;
 }
 
+/** A company sold and open-sourced: its library gathers GitHub stars on the real clock. */
+export interface Library {
+  /** The app's name when it was sold. */
+  name: string;
+  industry: IndustryId;
+  /** The heat the company was sold at (a hotter one draws more stars). */
+  heat: number;
+  /** Stars banked up to `since` (ms); after it they come at the library's current rate. */
+  stars: number;
+  since: number;
+  /** The level last paid out (its reputation and the event), so each level pays once. */
+  level: number;
+}
+
+/** The best an industry has done: the highest heat a company in it was sold at, and the fastest sale (minutes). */
+export interface IndustryRecord {
+  heat: number;
+  minutes: number;
+}
+
 /** What carries over when the founder sells up and starts again. */
 export interface FounderState {
   /** Companies taken all the way to a monopoly. */
@@ -222,6 +242,14 @@ export interface FounderState {
   /** What this company makes (the first is always developer tools), and every industry the founder has worked in. */
   industry: IndustryId;
   played: IndustryId[];
+  /** The term sheets this company was founded under (its heat is theirs, summed). */
+  terms: TermId[];
+  /** Reputation earned in all (its output bonus counts all of it) and spent on the founder tree. */
+  rep: number;
+  repSpent: number;
+  tree: Partial<Record<FounderNodeId, number>>;
+  records: Partial<Record<IndustryId, IndustryRecord>>;
+  libraries: Library[];
 }
 
 /** Issues users filed and nobody has closed yet, and what closing them has done. */
@@ -505,7 +533,7 @@ export const newRoadmap = (): RoadmapState => ({ shares: { dev: 0, biz: 0, fun: 
 
 export const newRfc = (): RfcState => ({ active: null, done: [] });
 
-export const newFounder = (): FounderState => ({ exits: 0, traits: [], industry: 'devtools', played: ['devtools'] });
+export const newFounder = (): FounderState => ({ exits: 0, traits: [], industry: 'devtools', played: ['devtools'], terms: [], rep: 0, repSpent: 0, tree: {}, records: {}, libraries: [] });
 
 export const newIssues = (): IssueState => ({ open: [], nextAt: 0, reviewBoost: 0 });
 

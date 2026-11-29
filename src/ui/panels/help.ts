@@ -1,5 +1,6 @@
 import type { Game } from '../../core/game';
 import type { Tab } from '../../core/state';
+import { founderHelp } from './founder';
 import { infraHelp } from './infra';
 import { issuesHelp } from './issues';
 import { majorHelp } from './major';
@@ -46,6 +47,8 @@ export function helpFor(game: Game, tab: Tab): string | null {
       return teamHelp();
     case 'market':
       return marketHelp();
+    case 'founder':
+      return founderHelp();
     case 'trophies':
       return 'each trophy adds 1% to all output, for good. a few are secret.';
     default:

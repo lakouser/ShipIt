@@ -581,6 +581,8 @@ b { font-weight: 700; }
 .pj.more { color: var(--mut); }
 .pj small { color: inherit; opacity: .7; font-size: 11px; }
 .pj.lk, .pj:disabled { border-style: dashed; color: var(--dim); cursor: default; }
+.pj[data-term] { white-space: nowrap; min-height: 32px; padding: 0 8px; font-size: 12px; }
+.proj .pj[data-term] small { display: inline; font-size: 11px; }
 .proj small { display: block; color: var(--mut); font-size: 13px; }
 .fund .shipbtn { margin-top: 2px; }
 .aside2 { float: right; color: var(--mut); }

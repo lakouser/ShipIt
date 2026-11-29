@@ -3,6 +3,7 @@ import { starBonus } from '../core/economy';
 import type { GameEvent } from '../core/game';
 import { mailDef } from '../core/mail';
 import { findChallenge } from '../core/major';
+import { masteryLabel } from '../core/mastery';
 import { clock, fmt, fmtDuration, fmtMul, fmtMoney } from '../core/num';
 import { questText } from '../core/quests';
 import { actionLabel, triggerLabel } from '../core/rules';
@@ -226,17 +227,23 @@ export function describe(e: GameEvent): LogLine[] {
     case 'monopoly':
       return [{ kind: 'ok', text: 'every rival is yours. the chart is a list of one' }];
     case 'founded':
-      return [{ kind: 'ok', text: `a new company, founded as ${e.trait.name}: ${e.trait.rule}` }];
+      return [{ kind: 'ok', text: `a new company, founded as ${e.result.trait.name}: ${e.result.trait.rule}. the last one sold for ${e.result.exit.rep} reputation` }];
     case 'devPromoted':
       return [{ kind: 'ok', text: `${e.promotion.dev.name} was promoted to ${e.promotion.title}${e.away ? ' while you were away' : ''}: +${Math.round(TEAM.levelBonus * 100)}% in every role` }];
     case 'mastery': {
       const name = stackName(e.stack);
-      const lines: LogLine[] = [{ kind: 'ok', text: `${name} mastery ${e.level}/${MASTERY.levels.length}: +${Math.round(MASTERY.bonusPerLevel * 100)}% all output, for good` }];
+      const lines: LogLine[] = [{ kind: 'ok', text: `${name} mastery ${masteryLabel(e.level)}: +${Math.round(MASTERY.bonusPerLevel * 100)}% all output, for good` }];
       if (e.perk) lines.push({ kind: 'info', text: `${name} taught you ${e.perk.name}: ${e.perk.rule} whenever you write in it` });
       return lines;
     }
     case 'planPicked':
       return [{ kind: 'cmd', text: `board approve --plan "${e.plan.name}" (${e.plan.rule})` }];
+    case 'founderNode':
+      return [{ kind: 'ok', text: `~/.founder/${e.node.branch}/${e.node.file}${Number.isFinite(e.node.maxLevel) && e.node.maxLevel > 1 ? ` level ${e.level}` : e.node.maxLevel === Infinity ? ` level ${e.level}` : ''}: ${e.node.summary}` }];
+    case 'rep':
+      return [{ kind: 'info', text: `+${fmt(Math.round(e.amount * 100) / 100)} reputation: ${e.reason === 'round' ? 'a round raised' : e.reason === 'ipo' ? 'the ipo' : e.reason === 'rival' ? 'a rival bought' : 'a quarter beaten'}` }];
+    case 'libraryLevel':
+      return [{ kind: 'ok', text: `github.com/you/${e.level.library.name} reached level ${e.level.level}: +${e.level.rep} reputation, and more of what it was good at, for good` }];
     default:
       return [];
   }

@@ -1,5 +1,6 @@
-import { FUNDING, ISSUES, PERKS, WORKFLOWS } from '../core/content';
+import { FOUNDER_TREE, FUNDING, ISSUES, PERKS, WORKFLOWS } from '../core/content';
 import { canAcquire, isPublic, quarterLeft, rivalsLeft } from '../core/corp';
+import { founderUnlocked, nodeStatus } from '../core/founder';
 import { draftDirty, infraSlots } from '../core/infra';
 import { rfcProgress, rfcsOpen } from '../core/rfcs';
 import { testShare } from '../core/coverage';
@@ -24,7 +25,7 @@ export const GROUPS: readonly { id: Group; tabs: readonly Tab[] }[] = [
   { id: 'work', tabs: ['sprints', 'todo', 'tests', 'rfcs'] },
   { id: 'ship', tabs: ['ship', 'dotfiles', 'auto', 'major', 'round'] },
   { id: 'co', tabs: ['team', 'mail', 'issues', 'market'] },
-  { id: 'more', tabs: ['man', 'trophies', 'stats', 'settings'] },
+  { id: 'more', tabs: ['founder', 'man', 'trophies', 'stats', 'settings'] },
 ];
 
 export const TAB_LABEL: Record<Tab, string> = {
@@ -44,6 +45,7 @@ export const TAB_LABEL: Record<Tab, string> = {
   issues: 'issues',
   roadmap: 'features',
   market: 'market',
+  founder: 'founder',
   man: 'man',
   trophies: 'trophies',
   stats: 'stats',
@@ -100,6 +102,8 @@ export function tabState(s: GameState, tab: Tab): TabState {
       return fundingVisible(s) ? 'open' : shipping;
     case 'man':
       return manUnlockedCount(s) > 0 ? 'open' : 'hidden';
+    case 'founder':
+      return founderUnlocked(s) ? 'open' : 'hidden';
   }
 }
 
@@ -187,6 +191,10 @@ export function tabBadge(game: Game, tab: Tab, seen: Seen): Badge | null {
       return s.corp.ipoAt && rivalsLeft(s).some((r) => canAcquire(s, r, now)) ? { text: '$', kind: 'star' } : null;
     case 'man':
       return manUnreadCount(s) > 0 ? { text: 'new', kind: 'new' } : null;
+    case 'founder': {
+      const n = FOUNDER_TREE.filter((x) => nodeStatus(s, x) === 'affordable').length;
+      return n > 0 ? { text: String(n), kind: 'star' } : null;
+    }
     case 'trophies': {
       const n = s.achievements.length - seen.trophies;
       return n > 0 ? { text: `+${n}`, kind: 'new' } : null;

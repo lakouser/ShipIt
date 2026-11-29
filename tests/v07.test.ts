@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BOSSES, FOUNDER, INFRA, PULLS, RFC, RFCS, RIVALS, ROADMAP, RULES, SHIP } from '../src/core/content';
+import { BOSSES, FOUNDER, INFRA, PULLS, REP, RFC, RFCS, RIVALS, ROADMAP, RULES, SHIP } from '../src/core/content';
 import { acquirePrice } from '../src/core/corp';
 import { costOf, findUpgrade, perSecond, perTap } from '../src/core/economy';
 import { activeLinks, activePatterns, boardParts, draftDirty, infraSlots } from '../src/core/infra';
@@ -12,7 +12,7 @@ import { rfcDone, rfcHours } from '../src/core/rfcs';
 import { segmentShare } from '../src/core/roadmap';
 import { ruleSlots } from '../src/core/rules';
 import { deserialize, serialize } from '../src/core/save';
-import type { GameState } from '../src/core/state';
+import { newFounder, type GameState } from '../src/core/state';
 import { fixedRng, testGame } from './helpers';
 
 const HOUR = 3_600_000;
@@ -433,7 +433,10 @@ describe('founding again', () => {
     const base = testGame();
     expect(t.game.foundStartup('hacker')).toBe(true);
     const s = t.state;
-    expect(s.founder).toEqual({ exits: 1, traits: ['hacker'], industry: 'devtools', played: ['devtools'] });
+    // The first company sold in an industry pays half again; this one beat no quarters and signed no terms.
+    expect(s.founder).toMatchObject({ exits: 1, traits: ['hacker'], industry: 'devtools', played: ['devtools'], terms: [], rep: REP.base * REP.firstIndustry, repSpent: 0 });
+    expect(s.founder.records.devtools?.heat).toBe(0);
+    expect(s.founder.libraries.map((l) => [l.industry, l.heat, l.level])).toEqual([['devtools', 0, 0]]);
     expect(s.achievements).toEqual(['hello', 'ship']);
     expect(s.stats.ships).toBe(40);
     expect(s.rfc.done).toEqual(['canary']);
@@ -444,19 +447,20 @@ describe('founding again', () => {
     expect(s.market.acquired).toEqual([]);
     expect(s.lifetime.eq(0)).toBe(true);
     expect(s.backlog.length).toBeGreaterThan(0);
-    // The hacker types twice as much, and every exit doubles everything (the two trophies add 2%).
+    // The hacker types twice as much, and the reputation the sale paid adds to everything (the two trophies add 2%).
     const ratio = perTap(s, t.now).div(perTap(base.state, base.now)).toNumber();
-    expect(ratio).toBeCloseTo(2 * FOUNDER.exitMul * 1.02);
+    expect(ratio).toBeCloseTo(2 * (1 + REP.outputPer * s.founder.rep) * 1.02);
     expect(perSecond(s, t.now).eq(0)).toBe(true);
   });
 
   it('survives a save and a reload', () => {
     const t = testGame((s) => {
-      s.founder = { exits: 2, traits: ['operator', 'storyteller'], industry: 'health', played: ['devtools', 'health'] };
+      s.founder = { ...newFounder(), exits: 2, traits: ['operator', 'storyteller'], industry: 'health', played: ['devtools', 'health'], rep: 75 };
     });
     const back = deserialize(serialize(t.state, t.now), t.now)!;
-    expect(back.founder).toEqual({ exits: 2, traits: ['operator', 'storyteller'], industry: 'health', played: ['devtools', 'health'] });
+    expect(back.founder).toEqual(t.state.founder);
     expect(mods(back).starGain).toBeCloseTo(1.5);
+    // 75 reputation is what two exits used to be worth: x2 each.
     expect(mods(back).allMul).toBeCloseTo(FOUNDER.exitMul ** 2);
   });
 });
@@ -476,7 +480,7 @@ describe('saves from before v0.7', () => {
     expect(back.roadmap.focus).toBeNull();
     expect(back.rfc).toEqual({ active: null, done: [] });
     expect(back.rules).toEqual([]);
-    expect(back.founder).toEqual({ exits: 0, traits: [], industry: 'devtools', played: ['devtools'] });
+    expect(back.founder).toEqual(newFounder());
     expect(back.market.history).toEqual([{ at: t.now, users: 1234 }]);
     expect(back.settings.stackTint).toBe(true);
     expect(back.settings.scanlines).toBe(false);

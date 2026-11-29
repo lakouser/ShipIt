@@ -78,6 +78,8 @@ export function autoInstall(s: GameState, now: number): { count: number; forks: 
   const forks: Purchase[] = [];
   let count = 0;
   if (kinds.size === 0) return { count, forks };
+  // Prices only change for the package just bought (nothing a purchase changes moves the others'), so they are kept.
+  const prices = new Map<string, Decimal>();
   for (; count < AUTOMATION.installsPerTick; count++) {
     // Read again after every purchase: the reserve is in seconds of output, and output just went up.
     const spendable = s.lines.sub(reserveLines(s, now));
@@ -85,7 +87,8 @@ export function autoInstall(s: GameState, now: number): { count: number; forks: 
     let best: { id: string; value: Decimal } | null = null;
     UPGRADES.forEach((u, i) => {
       if (!kinds.has(u.kind) || !isUpgradeVisible(s, i)) return;
-      const cost = costOf(s, u, 1);
+      let cost = prices.get(u.id);
+      if (!cost) prices.set(u.id, (cost = costOf(s, u, 1)));
       if (spendable.lt(cost)) return;
       const value = perUnit[u.kind].mul(u.output * forkOutputMultiplier(s, u.id)).div(cost);
       if (value.lte(0)) return;
@@ -94,6 +97,7 @@ export function autoInstall(s: GameState, now: number): { count: number; forks: 
     if (!best) break;
     const purchase = buy(s, (best as { id: string }).id, 1);
     if (!purchase) break;
+    prices.delete(purchase.upgrade.id);
     if (purchase.upgradeAt) forks.push(purchase);
   }
   return { count, forks };

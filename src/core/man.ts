@@ -261,6 +261,30 @@ export const MAN_PAGES: readonly ManPage[] = [
     ],
   },
   {
+    id: 'termsheet',
+    title: 'term-sheet(5)',
+    summary: 'conditions apply',
+    hint: 'sell a company founded under a term sheet',
+    unlocked: (s) => Object.values(s.founder.records).some((r) => (r?.heat ?? 0) > 0),
+    body: [
+      'A term sheet is a list of things that will be harder now, written by someone who will not have to do them.',
+      'Each clause adds heat. Investors call it alignment. The founder calls it Tuesday.',
+      'NOTES: nobody has to sign. Everybody who has sold a company before does.',
+    ],
+  },
+  {
+    id: 'stars',
+    title: 'gh-stars(1)',
+    summary: 'strangers, approving',
+    hint: 'get an open-source library to level 1',
+    unlocked: (s) => s.founder.libraries.some((l) => l.level > 0),
+    body: [
+      'Every company you sold is somebody else\'s dependency now. They found it on a list. They starred it and never read it.',
+      'The issues are mostly "is this project dead?" It is not. It is load-bearing.',
+      'SEE ALSO: founder(1). The README still says "TODO: write README".',
+    ],
+  },
+  {
     id: 'quack',
     title: 'duck(9)',
     summary: 'kernel internals',

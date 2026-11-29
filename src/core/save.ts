@@ -1,4 +1,4 @@
-import { AUTOMATION, BOSS_KINDS, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, EFFECTS, FORKS, FOUNDER_TRAITS, FUNDING, INDUSTRIES, INFRA, ISSUES, LANGUAGES, MARKET, PATTERNS, PERKS, PLAN, PLANS, PROJECTS, PULLS, PULLS_DEFS, RFCS, RIVALS, ROLE_IDS, SEGMENT_IDS, SERVICES, SHIP, SKILLS, STACKS, STREAK, TEAM, TESTS, TRAIT_IDS, WORKFLOWS, type ChallengeId, type EffectId, type ForkId, type FounderTraitId, type IndustryId, type IssueKind, type LanguageId, type PatternId, type PlanId, type ProjectId, type PullId, type RfcId, type SegmentId, type ServiceId, type WorkflowId } from './content';
+import { AUTOMATION, BOSS_KINDS, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, EFFECTS, FORKS, FOUNDER, FOUNDER_TRAITS, FOUNDER_TREE, FUNDING, INDUSTRIES, INFRA, ISSUES, LANGUAGES, MARKET, PATTERNS, PERKS, PLAN, PLANS, PROJECTS, PULLS, PULLS_DEFS, RFCS, RIVALS, ROLE_IDS, SEGMENT_IDS, SERVICES, REP, SHIP, SKILLS, STACKS, STREAK, TEAM, TERMS, TESTS, TRAIT_IDS, WORKFLOWS, type ChallengeId, type EffectId, type ForkId, type FounderNodeId, type FounderTraitId, type IndustryId, type IssueKind, type LanguageId, type PatternId, type PlanId, type ProjectId, type PullId, type RfcId, type SegmentId, type ServiceId, type TermId, type WorkflowId } from './content';
 import { mailDef } from './mail';
 import { MAN_PAGES } from './man';
 import { HISTORY } from './market';
@@ -21,6 +21,8 @@ import {
   type CorpState,
   type Developer,
   type FounderState,
+  type IndustryRecord,
+  type Library,
   type GameState,
   type Headline,
   type Incident,
@@ -43,7 +45,7 @@ import {
   type Ticket,
 } from './state';
 
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 8;
 export const SAVE_KEY = 'shipit.save';
 /** Prefix for exported save strings, so pasted text is recognisable. */
 export const EXPORT_PREFIX = 'SHIPIT:';
@@ -108,6 +110,15 @@ const MIGRATIONS: Record<number, (save: Raw) => Raw> = {
     const tenure = TEAM.levelMinutes[1] * 60;
     const team = Array.isArray(save.team) ? save.team.map((d) => (isObj(d) ? { ...d, xp: tenure } : d)) : save.team;
     return { ...save, v: 7, team, mastery: here > 0 ? { [stack]: here } : {} };
+  },
+  // v7 → v8: the long game. Each company sold used to double all output at the next; reputation (REP.outputPer of
+  // output a point) replaces it, so a founder who had sold companies gets the reputation that matches what they had,
+  // to spend on the founder tree as well.
+  7: (save) => {
+    const f = isObj(save.founder) ? save.founder : null;
+    const exits = f ? Math.max(0, Math.min(20, int(f.exits))) : 0;
+    const rep = exits > 0 ? Math.round((FOUNDER.exitMul ** exits - 1) / REP.outputPer) : 0;
+    return { ...save, v: 8, founder: f ? { ...f, rep, repSpent: 0 } : save.founder };
   },
 };
 
@@ -372,14 +383,50 @@ function rules(x: unknown): Rule[] {
     .slice(0, 8);
 }
 
+const isIndustry = (id: unknown): id is IndustryId => INDUSTRIES.some((i) => i.id === id);
+
+function library(x: unknown): Library | null {
+  if (!isObj(x) || !isIndustry(x.industry)) return null;
+  return {
+    name: str(x.name, x.industry).slice(0, 24) || x.industry,
+    industry: x.industry,
+    heat: Math.max(0, Math.min(99, int(x.heat))),
+    stars: Math.max(0, num(x.stars)),
+    since: Math.max(0, num(x.since)),
+    level: Math.max(0, Math.min(60, int(x.level))),
+  };
+}
+
+function industryRecords(x: unknown): Partial<Record<IndustryId, IndustryRecord>> {
+  const out: Partial<Record<IndustryId, IndustryRecord>> = {};
+  if (isObj(x)) for (const i of INDUSTRIES) {
+    const r = x[i.id];
+    if (isObj(r)) out[i.id] = { heat: Math.max(0, Math.min(99, int(r.heat))), minutes: Math.max(0, num(r.minutes)) };
+  }
+  return out;
+}
+
 function founder(x: unknown): FounderState {
   if (!isObj(x)) return newFounder();
-  const traits = Array.isArray(x.traits) ? x.traits.filter((id): id is FounderTraitId => FOUNDER_TRAITS.some((t) => t.id === id)).slice(0, 99) : [];
-  const isIndustry = (id: unknown): id is IndustryId => INDUSTRIES.some((i) => i.id === id);
+  const traits = Array.isArray(x.traits) ? x.traits.filter((id): id is FounderTraitId => FOUNDER_TRAITS.some((t) => t.id === id)).slice(0, 199) : [];
   const industry = isIndustry(x.industry) ? x.industry : 'devtools';
   const played = uniqueStrings<IndustryId>(x.played, isIndustry);
   if (!played.includes(industry)) played.push(industry);
-  return { exits: Math.max(0, Math.min(99, int(x.exits))), traits, industry, played };
+  const tree = counts(x.tree, (id) => FOUNDER_TREE.some((n) => n.id === id)) as Partial<Record<FounderNodeId, number>>;
+  for (const n of FOUNDER_TREE) if ((tree[n.id] ?? 0) > n.maxLevel) tree[n.id] = n.maxLevel;
+  const rep = Math.max(0, num(x.rep));
+  return {
+    exits: Math.max(0, Math.min(999, int(x.exits))),
+    traits,
+    industry,
+    played,
+    terms: uniqueStrings<TermId>(x.terms, (id) => TERMS.some((t) => t.id === id)),
+    rep,
+    repSpent: Math.max(0, Math.min(rep, num(x.repSpent))),
+    tree,
+    records: industryRecords(x.records),
+    libraries: Array.isArray(x.libraries) ? x.libraries.map(library).filter((l): l is Library => l !== null).slice(-40) : [],
+  };
 }
 
 const ISSUE_KINDS: readonly IssueKind[] = ['bug', 'feature', 'support'];
@@ -517,7 +564,7 @@ export function deserialize(text: string, now: number): GameState | null {
     skills: counts(raw.skills, (k) => SKILLS.some((x) => x.id === k)),
     challenge: challenge(raw.challenge),
     challengesDone: Array.isArray(raw.challengesDone) ? CHALLENGE_IDS.filter((id) => (raw.challengesDone as unknown[]).includes(id)) : [],
-    challengeLevels: perChallenge(raw.challengeLevels, 1, CHALLENGE.maxLevel),
+    challengeLevels: perChallenge(raw.challengeLevels, 1, CHALLENGE.founderMaxLevel),
     challengeBest: perChallenge(raw.challengeBest, 0, Number.MAX_SAFE_INTEGER),
     workflows: workflowFlags(raw.workflows),
     autoShipAt: oneOf(raw.autoShipAt, AUTOMATION.shipAtOptions, AUTOMATION.shipAtDefault),

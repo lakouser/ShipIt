@@ -43,7 +43,7 @@ export const traitMultiplier = (d: Developer, role: RoleId): number =>
 /** The team's combined strength in a role. */
 export const roleStrength = (s: GameState, role: RoleId): number => s.team.reduce((sum, d) => sum + (d.role === role ? traitMultiplier(d, role) : 0), 0);
 
-export const teamSlots = (s: GameState): number => TEAM.baseSlots + companyLevel(s, 'headcount');
+export const teamSlots = (s: GameState): number => Math.min(mods(s).teamCap, TEAM.baseSlots + companyLevel(s, 'headcount'));
 
 /** Output kept after tech debt: 1 up to the grace amount, down to 1 - maxPenalty at full debt. */
 export function debtMultiplier(s: GameState): number {
@@ -76,7 +76,7 @@ export function kindForkBonus(s: GameState, kind: UpgradeKind): number {
 export const isUpgradeAvailable = (s: GameState, u: UpgradeDef): boolean => (u.minRound ?? 0) <= s.round;
 
 /** Each funding round raised multiplies all output. */
-export const roundMultiplier = (s: GameState): number => FUNDING.outputPerRound ** s.round;
+export const roundMultiplier = (s: GameState): number => (FUNDING.outputPerRound * mods(s).roundMul) ** s.round;
 
 /** The language the editor writes: this run's stack. */
 export const language = (s: GameState): StackDef => stackOf(s);
@@ -233,8 +233,12 @@ export interface Purchase {
   upgradeAt: number | null;
 }
 
+/** Each package's position among those of its kind (0 for the first), and the one before it of its kind (if any). */
+const TIERS = new Map<UpgradeDef, number>(UPGRADES.map((u) => [u, UPGRADES.filter((x) => x.kind === u.kind).indexOf(u)]));
+const PREVIOUS: readonly (UpgradeDef | undefined)[] = UPGRADES.map((u, i) => UPGRADES.slice(0, i).filter((x) => x.kind === u.kind).at(-1));
+
 /** Position of a package among those of its kind (0 for the first). */
-const tierOf = (u: UpgradeDef): number => UPGRADES.filter((x) => x.kind === u.kind).indexOf(u);
+const tierOf = (u: UpgradeDef): number => TIERS.get(u) ?? 0;
 
 /** False for packages a challenge rules out (Solo dev: only the first few of each kind). */
 export const canInstall = (s: GameState, u: UpgradeDef): boolean => tierOf(u) < mods(s).maxTier;
@@ -260,7 +264,7 @@ export function buy(s: GameState, id: string, amount?: number): Purchase | null 
 export function isUpgradeVisible(s: GameState, index: number): boolean {
   const u = UPGRADES[index];
   if (!isUpgradeAvailable(s, u) || !canInstall(s, u)) return false;
-  const prev = UPGRADES.slice(0, index).filter((x) => x.kind === u.kind).at(-1);
+  const prev = PREVIOUS[index];
   return !prev || owned(s, u.id) > 0 || owned(s, prev.id) > 0 || s.thisRelease.gte(u.baseCost * 0.4);
 }
 

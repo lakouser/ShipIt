@@ -1,4 +1,5 @@
-import { BOSS_KINDS, CHALLENGE, CHALLENGES, DEBT, DEV_LEVELS, FUNDING, MASTERY, PATTERNS, PROJECTS, RFCS, RIVALS, SEGMENT_IDS, STACKS, UPGRADES } from './content';
+import { BOSS_KINDS, CHALLENGE, CHALLENGES, DEBT, DEV_LEVELS, FOUNDER_TREE, FUNDING, INDUSTRIES, MASTERY, PATTERNS, PROJECTS, RFCS, RIVALS, SEGMENT_IDS, STACKS, UPGRADES } from './content';
+import { treeLevel } from './founder';
 import { masteryLevel } from './mastery';
 import { devLevel } from './team';
 import { lastShippingWorkflow } from './workflows';
@@ -166,7 +167,30 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   { id: 'plans8', name: 'Strategy offsite', description: 'Pick a plan for 8 quarters', unlocked: (s) => s.stats.plans >= 8 },
   { id: 'serial', name: 'Serial founder', description: 'Found companies in three industries', unlocked: (s) => s.founder.played.length >= 3 },
   { id: 'cobol', name: 'Legacy code', description: 'Write a run in COBOL', secret: true, unlocked: (s) => s.stacksUsed.includes('cob') },
+  // the long game: term sheets, reputation, the founder tree, open source, and mastery and challenges past the top
+  { id: 'termsheet', name: 'Read the fine print', description: 'Sell a company founded under a term sheet', unlocked: (s) => bestHeat(s) >= 1 },
+  { id: 'heat5', name: 'Turn up the heat', description: 'Sell a company at heat 5', unlocked: (s) => bestHeat(s) >= 5 },
+  { id: 'heat10', name: 'Kitchen fire', description: 'Sell a company at heat 10', unlocked: (s) => bestHeat(s) >= 10 },
+  { id: 'heat15', name: 'Trial by fire', description: 'Sell a company at heat 15', unlocked: (s) => bestHeat(s) >= 15 },
+  { id: 'exits5', name: 'Exit strategy', description: 'Sell five companies', unlocked: (s) => s.founder.exits >= 5 },
+  { id: 'exits10', name: 'Serial exits', description: 'Sell ten companies', unlocked: (s) => s.founder.exits >= 10 },
+  { id: 'newground', name: 'New ground', description: 'Found a company in an industry the founder tree opened', unlocked: (s) => INDUSTRIES.some((i) => i.unlock && s.founder.played.includes(i.id)) },
+  { id: 'conglomerate', name: 'Conglomerate', description: 'Sell a company in every industry', unlocked: (s) => soldIn(s) >= INDUSTRIES.length },
+  { id: 'rep100', name: 'Well connected', description: 'Earn 100 reputation', unlocked: (s) => s.founder.rep >= 100 },
+  { id: 'rep1000', name: 'Household name', description: 'Earn 1,000 reputation', unlocked: (s) => s.founder.rep >= 1000 },
+  { id: 'vested', name: 'Fully vested', description: 'Buy every node of the founder tree that has a top', unlocked: (s) => treeCapped(s) >= cappedNodes },
+  { id: 'stargazer', name: 'Stargazer', description: 'Get a library to level 3', unlocked: (s) => bestLibrary(s) >= 3 },
+  { id: 'loadbearing', name: 'Load-bearing dependency', description: 'Get a library to level 5', unlocked: (s) => bestLibrary(s) >= 5 },
+  { id: 'native', name: 'Native speaker', description: 'Reach mastery 7 in a stack', unlocked: (s) => bestMastery(s) >= 7 },
+  { id: 'glutton', name: 'Glutton for punishment', description: 'Clear a challenge release 10 times', unlocked: (s) => bestChallenge(s) >= 10 },
 ];
+
+const bestHeat = (s: GameState): number => Math.max(0, ...Object.values(s.founder.records).map((r) => r?.heat ?? 0));
+const soldIn = (s: GameState): number => Object.keys(s.founder.records).length;
+const bestLibrary = (s: GameState): number => Math.max(0, ...s.founder.libraries.map((l) => l.level));
+const bestChallenge = (s: GameState): number => Math.max(0, ...Object.values(s.challengeLevels).map((l) => l ?? 0));
+const cappedNodes = FOUNDER_TREE.filter((n) => Number.isFinite(n.maxLevel)).length;
+const treeCapped = (s: GameState): number => FOUNDER_TREE.filter((n) => Number.isFinite(n.maxLevel) && treeLevel(s, n.id) >= n.maxLevel).length;
 
 const bestMastery = (s: GameState): number => Math.max(0, ...STACKS.map((st) => masteryLevel(s, st.id)));
 const stacksAt = (s: GameState, level: number): number => STACKS.filter((st) => masteryLevel(s, st.id) >= level).length;
@@ -211,6 +235,10 @@ export const ACHIEVEMENT_PROGRESS: Record<string, Progress> = {
   promo10: stat('promotions', 10), principal: (s) => [Math.max(0, ...s.team.map(devLevel)), DEV_LEVELS.length - 1],
   award: (s) => [s.market.awards.length, 1], awards: (s) => [s.market.awards.length, PROJECTS.length],
   fit10: stat('fits', 10), plans8: stat('plans', 8), serial: (s) => [s.founder.played.length, 3],
+  termsheet: (s) => [bestHeat(s), 1], heat5: (s) => [bestHeat(s), 5], heat10: (s) => [bestHeat(s), 10], heat15: (s) => [bestHeat(s), 15],
+  exits5: (s) => [s.founder.exits, 5], exits10: (s) => [s.founder.exits, 10], conglomerate: (s) => [soldIn(s), INDUSTRIES.length],
+  rep100: (s) => [s.founder.rep, 100], rep1000: (s) => [s.founder.rep, 1000], vested: (s) => [treeCapped(s), cappedNodes],
+  stargazer: (s) => [bestLibrary(s), 3], loadbearing: (s) => [bestLibrary(s), 5], native: (s) => [bestMastery(s), 7], glutton: (s) => [bestChallenge(s), 10],
 };
 
 /** Marks newly earned achievements on the state and returns them. */

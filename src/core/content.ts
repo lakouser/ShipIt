@@ -694,6 +694,24 @@ export interface Mods {
   usersMul: number;
   /** Multiplies revenue per user once the company is public. */
   revenueMul: number;
+  /** Multiplies what each funding round does to output (x3 normally): 2/3 makes it x2. */
+  roundMul: number;
+  /** Multiplies the board's guidance. */
+  guidanceMul: number;
+  /** Multiplies what rivals cost to buy. */
+  acquireMul: number;
+  /** Multiplies how long a release's build takes. */
+  buildMul: number;
+  /** Developers the team can hold at most, whatever the headcount. */
+  teamCap: number;
+  /** Added to every release's review (in stars). */
+  reviewAdd: number;
+  /** Multiplies how far the stock moves on a quarter's results. */
+  stockMul: number;
+  /** Multiplies the output each quarter beaten adds. */
+  beatMul: number;
+  /** Multiplies how long a quarter lasts. */
+  quarterMul: number;
 }
 
 export interface SkillDef {
@@ -756,6 +774,10 @@ export const CHALLENGE = {
   maxLevel: 5,
   /** ...and each clear after that adds this share of the reward again (level 5: twice the first clear's reward). */
   repeatStrength: 0.25,
+  /** Once the founder has sold a company, a challenge can be cleared up to this many times... */
+  founderMaxLevel: 99,
+  /** ...and each clear past maxLevel adds this share of the reward again. */
+  beyondStrength: 0.1,
 };
 
 /* ---------- the market: reviews, users and rival companies ---------- */
@@ -1185,7 +1207,7 @@ export const FOUNDER_TRAITS: readonly FounderTraitDef[] = [
 ];
 
 /** What the next company makes. Each industry plays by its own rules for the whole life of that company. */
-export type IndustryId = 'devtools' | 'fintech' | 'games' | 'ai' | 'health';
+export type IndustryId = 'devtools' | 'fintech' | 'games' | 'ai' | 'health' | 'social' | 'crypto' | 'gov';
 
 export interface IndustryDef {
   id: IndustryId;
@@ -1193,29 +1215,58 @@ export interface IndustryDef {
   blurb: string;
   rules: string[];
   mods: Partial<Mods>;
+  /** What a company of this kind, open-sourced, adds for every level its library reaches (see OSS). */
+  oss: { rule: string; mods: Partial<Mods> };
+  /** Set for an industry the founder tree has to open first. */
+  unlock?: FounderNodeId;
 }
 
 export const INDUSTRIES: readonly IndustryDef[] = [
-  { id: 'devtools', name: 'Developer tools', blurb: 'Tools for people like you.', rules: ['no special rules'], mods: {} },
+  { id: 'devtools', name: 'Developer tools', blurb: 'Tools for people like you.', rules: ['no special rules'], mods: {}, oss: { rule: 'x1.1 automation', mods: { autoMul: 1.1 } } },
   {
     id: 'fintech', name: 'Fintech', blurb: 'Move money. Do not break things.',
     rules: ['compliance: a release under 30% test coverage loses a star in its review', 'x2 revenue once public', '+25% stars from shipping'],
     mods: { revenueMul: 2, starGain: 1.25 },
+    oss: { rule: '+10% stars from shipping', mods: { starGain: 1.1 } },
   },
   {
     id: 'games', name: 'Game studio', blurb: 'Hits pay for everything. Nothing else does.',
     rules: ['x3 new users from a release', 'users drift three times as fast', 'x2 sprint rewards', 'tech debt builds 50% faster'],
     mods: { usersMul: 3, churnMul: 3, sprintReward: 2, debtMul: 1.5 },
+    oss: { rule: 'x1.15 sprint rewards', mods: { sprintReward: 1.15 } },
   },
   {
     id: 'ai', name: 'AI lab', blurb: 'The model writes the code. The GPUs cost extra.',
     rules: ['x4 automation', 'x0.5 per tap', 'packages cost three times as much'],
     mods: { autoMul: 4, tapMul: 0.5, costMul: 3 },
+    oss: { rule: 'packages cost 5% less', mods: { costMul: 0.95 } },
   },
   {
     id: 'health', name: 'Health tech', blurb: 'Nobody switches doctors. Nobody forgives a bug.',
     rules: ['users drift half as fast', 'x3 bug rewards', 'tech debt builds twice as fast'],
     mods: { churnMul: 0.5, bugReward: 3, debtMul: 2 },
+    oss: { rule: 'x1.2 bug rewards', mods: { bugReward: 1.2 } },
+  },
+  {
+    id: 'social', name: 'Social network', blurb: 'Everyone is here. Nobody pays.',
+    rules: ['x5 new users from a release', 'users drift twice as fast', 'x0.5 revenue once public'],
+    mods: { usersMul: 5, churnMul: 2, revenueMul: 0.5 },
+    oss: { rule: '+15% new users from a release', mods: { usersMul: 1.15 } },
+    unlock: 'social',
+  },
+  {
+    id: 'crypto', name: 'Crypto exchange', blurb: 'Number go up. Mostly.',
+    rules: ['x3 revenue once public', 'the stock moves twice as far on every quarter', 'tech debt builds 50% faster'],
+    mods: { revenueMul: 3, stockMul: 2, debtMul: 1.5 },
+    oss: { rule: '+15% revenue once public', mods: { revenueMul: 1.15 } },
+    unlock: 'crypto',
+  },
+  {
+    id: 'gov', name: 'Govtech', blurb: 'Slow to win. Impossible to lose.',
+    rules: ['users never drift', 'x0.5 new users from a release', 'release builds take twice as long', '+50% stars from shipping'],
+    mods: { churnMul: 0, usersMul: 0.5, buildMul: 2, starGain: 1.5 },
+    oss: { rule: 'tech debt builds 10% slower', mods: { debtMul: 0.9 } },
+    unlock: 'gov',
   },
 ];
 
@@ -1226,10 +1277,137 @@ export const INDUSTRY = {
 };
 
 export const FOUNDER = {
-  /** Each company sold multiplies all output at the next one. */
+  /** Before reputation, each company sold doubled all output at the next one; saves from then are given the reputation that matches. */
   exitMul: 2,
   /** After a lost hearing, the regulators take this long to hear the deal again. */
   hearingRetryMs: 5 * 60_000,
+};
+
+/* ---------- the long game: term sheets, reputation, the founder tree and open source ---------- */
+
+export type TermId = 'fickle' | 'strict' | 'activist' | 'bidding' | 'legacy' | 'cloud' | 'remote' | 'down' | 'nodot' | 'critics' | 'skeleton' | 'lockup';
+
+export interface TermDef {
+  id: TermId;
+  name: string;
+  rule: string;
+  /** How much harder it makes the company: the heat of a company is the sum of its terms', and its sale pays more for it. */
+  heat: number;
+  mods: Partial<Mods>;
+  /** Tougher terms only show once the founder tree's `terms` node is bought. */
+  tough?: boolean;
+}
+
+/**
+ * Term sheets: optional conditions the founder signs to found the next company. Each makes that company harder for its
+ * whole life and adds its heat; selling a company pays reputation for the heat it was run at, and each industry keeps
+ * the best heat it was sold at. Nothing forces a term: a company with none plays exactly as before.
+ */
+export const TERMS: readonly TermDef[] = [
+  { id: 'fickle', name: 'fickle users', rule: 'users drift twice as fast', heat: 1, mods: { churnMul: 2 } },
+  { id: 'strict', name: 'strict ci', rule: 'release builds take twice as long', heat: 1, mods: { buildMul: 2 } },
+  { id: 'activist', name: 'activist board', rule: "the board's guidance is 25% higher", heat: 1, mods: { guidanceMul: 1.25 } },
+  { id: 'bidding', name: 'bidding war', rule: 'rivals cost 50% more to buy', heat: 1, mods: { acquireMul: 1.5 } },
+  { id: 'legacy', name: 'legacy codebase', rule: 'tech debt builds twice as fast', heat: 1, mods: { debtMul: 2 } },
+  { id: 'cloud', name: 'cloud bill', rule: 'packages cost twice as much', heat: 1, mods: { costMul: 2 } },
+  { id: 'remote', name: 'async only', rule: 'x0.5 per tap', heat: 1, mods: { tapMul: 0.5 } },
+  { id: 'down', name: 'down rounds', rule: 'funding rounds multiply output x2, not x3', heat: 2, mods: { roundMul: 2 / 3 } },
+  { id: 'nodot', name: 'no perks', rule: 'dotfiles do nothing', heat: 3, mods: { dotfiles: false }, tough: true },
+  { id: 'critics', name: 'hostile press', rule: 'every review scores half a star lower', heat: 2, mods: { reviewAdd: -0.5 }, tough: true },
+  { id: 'skeleton', name: 'skeleton crew', rule: 'two developers at most', heat: 2, mods: { teamCap: 2 }, tough: true },
+  { id: 'lockup', name: 'lock-up', rule: 'quarters beaten add no output', heat: 2, mods: { beatMul: 0 }, tough: true },
+];
+
+/**
+ * Reputation: what the founder's deals are worth, kept for good across every company after. Selling a company pays it;
+ * from the second company on, so do every funding round, the IPO, every rival bought and every quarter beaten, as they
+ * happen. All of it × (1 + perHeat × the company's heat).
+ */
+export const REP = {
+  /** A sale pays base (× firstIndustry for the first company sold in an industry)... */
+  base: 30,
+  firstIndustry: 1.5,
+  /**
+   * ...each round before the IPO, the IPO and each quarter beaten (up to beatCap a company) pay these as they happen,
+   * and the nth rival bought pays perRival × n (the big deals at the end pay most: 30 for all fifteen)...
+   */
+  perRound: 2,
+  ipo: 10,
+  perRival: 0.25,
+  perBeat: 1,
+  beatCap: 20,
+  /** ...and everything is worth this much more for every point of heat. */
+  perHeat: 0.25,
+  /** Each point of reputation earned adds this to all output, for good, spent or not. */
+  outputPer: 0.04,
+};
+
+export type FounderNodeId = 'network' | 'cofounder' | 'intros' | 'acquirer' | 'ir' | 'analysts' | 'social' | 'crypto' | 'gov' | 'terms' | 'cotrait' | 'maintainer' | 'instinct';
+export type FounderBranch = 'start' | 'deals' | 'new' | 'oss' | 'self';
+
+export interface FounderNodeDef {
+  id: FounderNodeId;
+  branch: FounderBranch;
+  /** Shown as a file in ~/.founder/<branch>/. */
+  file: string;
+  name: string;
+  summary: string;
+  maxLevel: number;
+  /** Reputation for the first level; each level after costs costGrowth times the last. */
+  baseCost: number;
+  costGrowth: number;
+}
+
+export const FOUNDER_BRANCHES: readonly { id: FounderBranch; label: string }[] = [
+  { id: 'start', label: 'head start' },
+  { id: 'deals', label: 'dealmaking' },
+  { id: 'new', label: 'new ground' },
+  { id: 'oss', label: 'open source' },
+  { id: 'self', label: 'the founder' },
+];
+
+/** The founder tree: bought with reputation, kept for good, through every company after. */
+export const FOUNDER_TREE: readonly FounderNodeDef[] = [
+  { id: 'network', branch: 'start', file: 'network.md', name: 'your network', summary: 'new hires start one promotion up per level (mid-level, senior, staff)', maxLevel: 3, baseCost: 20, costGrowth: 2 },
+  { id: 'intros', branch: 'start', file: 'intros.md', name: 'warm intros', summary: 'start each company with 25 stars per level', maxLevel: 3, baseCost: 20, costGrowth: 2 },
+  { id: 'cofounder', branch: 'start', file: 'cofounder.md', name: 'a co-founder', summary: 'your most senior developer comes with you to the next company', maxLevel: 1, baseCost: 60, costGrowth: 1 },
+  { id: 'acquirer', branch: 'deals', file: 'acquirer.md', name: 'serial acquirer', summary: 'rivals cost 20% less to buy per level', maxLevel: 3, baseCost: 30, costGrowth: 2 },
+  { id: 'analysts', branch: 'deals', file: 'analysts.md', name: 'friendly analysts', summary: "the board's guidance is 5% lower per level", maxLevel: 3, baseCost: 30, costGrowth: 2 },
+  { id: 'ir', branch: 'deals', file: 'investor-relations.md', name: 'investor relations', summary: 'quarters are 10% shorter per level', maxLevel: 3, baseCost: 40, costGrowth: 2 },
+  { id: 'social', branch: 'new', file: 'social.md', name: 'social networks', summary: 'found social networks: x5 new users, users drift twice as fast, half the revenue', maxLevel: 1, baseCost: 80, costGrowth: 1 },
+  { id: 'terms', branch: 'new', file: 'term-sheets.md', name: 'tougher terms', summary: 'four more term sheets, worth more heat: no perks, hostile press, skeleton crew, lock-up', maxLevel: 1, baseCost: 100, costGrowth: 1 },
+  { id: 'crypto', branch: 'new', file: 'crypto.md', name: 'crypto exchanges', summary: 'found crypto exchanges: x3 revenue, a stock that moves twice as far, debt 50% faster', maxLevel: 1, baseCost: 120, costGrowth: 1 },
+  { id: 'gov', branch: 'new', file: 'govtech.md', name: 'govtech', summary: 'found govtech: users never drift, half the new users, slow builds, +50% stars', maxLevel: 1, baseCost: 160, costGrowth: 1 },
+  { id: 'cotrait', branch: 'new', file: 'second-trait.md', name: 'two hats', summary: 'pick a second trait each time you found a company', maxLevel: 1, baseCost: 240, costGrowth: 1 },
+  { id: 'maintainer', branch: 'oss', file: 'maintainer.md', name: 'maintainer', summary: 'your open-source libraries gain stars 50% faster per level', maxLevel: 4, baseCost: 40, costGrowth: 2 },
+  { id: 'instinct', branch: 'self', file: 'instinct.md', name: "founder's instinct", summary: 'x1.25 all output per level, no cap (each level costs twice the last)', maxLevel: Infinity, baseCost: 50, costGrowth: 2 },
+];
+
+export const FOUNDER_VALUES = {
+  introsStars: 25,
+  acquirerCut: 0.2,
+  analystsCut: 0.05,
+  irCut: 0.1,
+  maintainerSpeed: 0.5,
+  instinctMul: 1.25,
+};
+
+/**
+ * Open source: every company sold is published as a library, which gathers GitHub stars on the real clock (time away
+ * counts). Each level it reaches adds what its industry is good at (IndustryDef.oss) to every company after, and pays
+ * reputation. Each level needs levelStep times the stars of the last, so the clock runs for weeks.
+ */
+export const OSS = {
+  /** Stars an hour a library gathers, × (1 + perHeat × the heat its company was sold at), × the maintainer node. */
+  starsPerHour: 25,
+  perHeat: 0.25,
+  /** Stars for the first level, and how many times as many for each level after. */
+  firstLevel: 50,
+  levelStep: 4,
+  /** Reputation paid when a library reaches a level: this × the level. */
+  repPerLevel: 2,
+  /** Libraries kept (the oldest stop counting past this many). */
+  maxLibraries: 40,
 };
 
 /* ---------- stack mastery: what a language teaches you ---------- */
@@ -1243,8 +1421,10 @@ export interface MasteryPerk {
 }
 
 export const MASTERY = {
-  /** Releases shipped in a stack for each level of mastery in it. */
+  /** Releases shipped in a stack for each level of mastery in it... */
   levels: [3, 10, 25, 50, 100] as readonly number[],
+  /** ...and past the last, a level each time that many releases doubles (200, 400, 800...): no cap, but it slows. */
+  beyondStep: 2,
   /** Every level, in any stack, adds this to all output for good: five stacks at level 2 beat one at level 5. */
   bonusPerLevel: 0.05,
 };

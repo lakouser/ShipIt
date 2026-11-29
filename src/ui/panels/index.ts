@@ -1,5 +1,6 @@
-import type { ChallengeId, EffectId, ForkId, ForkPolicy, FounderTraitId, IncidentKind, IndustryId, LanguageId, PlanId, ProjectId, RfcId, RoleId, RuleAction, RuleTrigger, SegmentId, ServiceId, UpgradeKind, WorkflowId } from '../../core/content';
+import type { ChallengeId, EffectId, ForkId, ForkPolicy, FounderNodeId, FounderTraitId, IncidentKind, IndustryId, LanguageId, PlanId, ProjectId, RfcId, RoleId, RuleAction, RuleTrigger, SegmentId, ServiceId, TermId, UpgradeKind, WorkflowId } from '../../core/content';
 import type { DevAction } from '../../core/dev';
+import type { FoundPlan } from '../../core/founder';
 import type { Game, UnlockTab } from '../../core/game';
 import { forksPending } from '../../core/economy';
 import { challengeReady } from '../../core/major';
@@ -8,6 +9,7 @@ import { workflowOn } from '../../core/workflows';
 import type { BuyAmount, Notation, Skin, Tab } from '../../core/state';
 import { esc, setText } from '../dom';
 import { GROUPS, groupBadge, groupOf, groupVisible, questKey, tabBadge, tabLabel, tabState, type Badge, type Group, type Seen } from '../nav';
+import { founderKey, refreshFounder, renderFounder } from './founder';
 import { OWN_HELP_LINK, helpFor } from './help';
 import { infraKey, renderInfra, type InfraView } from './infra';
 import { issuesKey, refreshIssues, renderIssues } from './issues';
@@ -31,6 +33,7 @@ import {
   renderShip,
   roundKey,
   shipKey,
+  newFoundView,
   type FoundView,
   type ShipView,
 } from './ship';
@@ -61,8 +64,8 @@ export interface PanelActions {
   copy(text: string): void;
   /** What the rubber duck says when tapped. */
   duck(): string;
-  /** Sells the company and founds the next one with this trait, in this industry (after the true ending); the page reloads into it. */
-  found(trait: FounderTraitId, industry: IndustryId): void;
+  /** Sells the company and founds the next one with this trait, in this industry, under these terms (after the true ending); the page reloads into it. */
+  found(trait: FounderTraitId, industry: IndustryId, plan: FoundPlan): void;
   hapticsSupported: boolean;
   version: string;
 }
@@ -104,7 +107,7 @@ export class Panels {
   private openFork: string | null = null;
   private allProjects = false;
   private readonly infraView: InfraView = { slot: null };
-  private readonly foundView: FoundView = { trait: null, industry: null, armed: false };
+  private readonly foundView: FoundView = newFoundView();
   /** The plan picked for the quarter, before it is committed. */
   private plan: PlanId | null = null;
   /** Kinds of package shown in full although a workflow installs them. */
@@ -227,6 +230,7 @@ export class Panels {
       : tab === 'mail' ? renderMail(g, this.mailView)
       : tab === 'issues' ? renderIssues(g)
       : tab === 'market' ? renderMarket(g, this.fullChart)
+      : tab === 'founder' ? renderFounder(g)
       : tab === 'man' ? renderMan(g, this.openMan)
       : tab === 'trophies' ? renderTrophies(g, this.hideEarned)
       : tab === 'stats' ? renderStats(g)
@@ -331,13 +335,15 @@ export class Panels {
       case 'auto':
         return autoKey(g);
       case 'round':
-        return `${roundKey(g)}|${this.foundView.trait}|${this.foundView.industry}|${this.foundView.armed}|${this.plan}`;
+        return `${roundKey(g)}|${this.foundView.trait}|${this.foundView.second}|${this.foundView.industry}|${this.foundView.terms.join(',')}|${this.foundView.armed}|${this.plan}`;
       case 'team':
         return teamKey(g);
       case 'mail':
         return mailKey(g);
       case 'market':
         return marketKey(g);
+      case 'founder':
+        return founderKey(g);
       case 'man':
         return manKey(g);
       case 'trophies':
@@ -379,6 +385,7 @@ export class Panels {
     else if (tab === 'team') refreshTeam(g, this.root);
     else if (tab === 'major') refreshMajor(g, this.root, this.armedAction, this.stack);
     else if (tab === 'market') refreshMarket(g, this.root, this.fullChart);
+    else if (tab === 'founder') refreshFounder(g, this.root);
     else if (tab === 'stats') refreshStats(g, this.root);
     else if (tab === 'trophies') refreshTrophies(g, this.root);
     else if (tab === 'settings') {
@@ -470,8 +477,21 @@ export class Panels {
       if (this.game.setRule(i, { on: !s.rules[i]?.on })) this.done();
     } else if (d.trait) {
       this.foundView.trait = d.trait as FounderTraitId;
+      if (this.foundView.second === this.foundView.trait) this.foundView.second = null;
       this.foundView.armed = false;
       this.render();
+    } else if (d.second) {
+      this.foundView.second = d.second as FounderTraitId;
+      this.foundView.armed = false;
+      this.render();
+    } else if (d.term) {
+      const id = d.term as TermId;
+      const v = this.foundView;
+      v.terms = v.terms.includes(id) ? v.terms.filter((t) => t !== id) : [...v.terms, id];
+      v.armed = false;
+      this.render();
+    } else if (d.buynode) {
+      if (this.game.buyFounderNode(d.buynode as FounderNodeId)) this.done();
     } else if (d.industry) {
       this.foundView.industry = d.industry as IndustryId;
       this.foundView.armed = false;
@@ -493,9 +513,10 @@ export class Panels {
       this.render();
     } else if ('found' in d) {
       window.clearTimeout(this.foundTimer);
-      if (this.foundView.armed && this.foundView.trait && this.foundView.industry) {
-        this.foundView.armed = false;
-        this.actions.found(this.foundView.trait, this.foundView.industry);
+      const v = this.foundView;
+      if (v.armed && v.trait && v.industry) {
+        v.armed = false;
+        this.actions.found(v.trait, v.industry, { terms: v.terms, second: v.second ?? undefined });
       } else {
         this.foundView.armed = true;
         this.foundTimer = window.setTimeout(() => {

@@ -11,6 +11,7 @@ import {
   CRIT,
   FLOW,
   FOUNDER,
+  FUNDING,
   MASTERY_PERKS,
   OFFLINE,
   PERK_VALUES,
@@ -29,7 +30,8 @@ import {
   type ForkDef,
   type ForkId,
   type ForkPolicy,
-  type FounderTraitDef,
+  type FounderNodeDef,
+  type FounderNodeId,
   type FounderTraitId,
   type IncidentKind,
   type IndustryId,
@@ -59,7 +61,7 @@ import { refactor, tickDebt } from './debt';
 import { applyDev, type DevAction } from './dev';
 import { buy, chooseFork, companyLevel, critChance, perSecond, perTap, type Purchase } from './economy';
 import { effectSum, pruneEffects, runScript } from './effects';
-import { foundStartup } from './founder';
+import { buyNode, earnRep, findNode, foundStartup, updateLibraries, type FoundPlan, type FoundResult, type LibraryLevel, type RepReason } from './founder';
 import { buyCompanyPerk, raiseRound, type RaiseResult } from './funding';
 import { catchCoffee, chooseConflict, outageTap, updateIncident } from './incidents';
 import { deploy, discardDraft, infraReady, placeService, type Deploy } from './infra';
@@ -151,7 +153,10 @@ export type GameEvent =
   | { type: 'hearing'; rival: RivalDef }
   | { type: 'hearingLost'; rival: RivalDef }
   | { type: 'monopoly' }
-  | { type: 'founded'; trait: FounderTraitDef; exits: number }
+  | { type: 'founded'; result: FoundResult; exits: number }
+  | { type: 'founderNode'; node: FounderNodeDef; level: number }
+  | { type: 'libraryLevel'; level: LibraryLevel }
+  | { type: 'rep'; amount: number; reason: RepReason }
   | { type: 'devPromoted'; promotion: Promotion; away: boolean }
   | { type: 'mastery'; stack: LanguageId; level: number; perk: MasteryPerk | null }
   | { type: 'planPicked'; plan: PlanDef };
@@ -310,6 +315,7 @@ export class Game {
     if (!result) return;
     const h = headline(s, now, this.rng, `Regulators wave through ${s.market.appName}'s purchase of ${rival.name}. There is nobody left to object`);
     this.emit({ type: 'acquired', acquisition: result, headline: h });
+    this.earnRep('rival');
     this.emit({ type: 'monopoly' });
   }
 
@@ -396,6 +402,7 @@ export class Game {
     if (!result) return null;
     startReleaseCounters(this.state);
     this.emit({ type: 'raised', result });
+    this.earnRep(result.round === FUNDING.maxRounds ? 'ipo' : 'round');
     const headline = marketOnRaise(this.state, this.clock(), this.rng, result.name);
     if (headline) this.emit({ type: 'news', headline });
     return result;
@@ -495,6 +502,7 @@ export class Game {
     if (!result) return null;
     const h = headline(s, now, this.rng, `${s.market.appName} acquires ${result.rival.name}; ${result.rival.app} users wake up to a new logo`);
     this.emit({ type: 'acquired', acquisition: result, headline: h });
+    this.earnRep('rival');
     return result;
   }
 
@@ -508,16 +516,33 @@ export class Game {
     this.state.corp.monopolySeen = true;
   }
 
-  /** Sells the company and founds a new one with a trait, in an industry (after the true ending). The UI reloads into it. */
-  foundStartup(trait: FounderTraitId, industry: IndustryId = 'devtools'): boolean {
-    const def = foundStartup(this.state, trait, this.clock(), industry);
-    if (!def) return false;
+  /**
+   * Sells the company and founds a new one with a trait, in an industry, under the term sheets in `plan` (after the true
+   * ending). The sale pays reputation and publishes the company as a library. The UI reloads into the new one.
+   */
+  foundStartup(trait: FounderTraitId, industry: IndustryId = 'devtools', plan: FoundPlan = {}): boolean {
+    const result = foundStartup(this.state, trait, this.clock(), industry, plan);
+    if (!result) return false;
     this.ruleWas = null;
     this.flow = 0;
     this.state.backlog = makeBacklog(this.state, this.clock(), this.rng);
     this.state.milestone = makeMilestone(this.state);
-    this.emit({ type: 'founded', trait: def, exits: this.state.founder.exits });
+    this.emit({ type: 'founded', result, exits: this.state.founder.exits });
     return true;
+  }
+
+  /** Reputation for a deal, from the second company on. */
+  private earnRep(reason: RepReason): void {
+    const amount = earnRep(this.state, reason);
+    if (amount > 0) this.emit({ type: 'rep', amount, reason });
+  }
+
+  /** Buys the next level of a node of the founder tree with reputation. */
+  buyFounderNode(id: FounderNodeId): number {
+    const level = buyNode(this.state, id, this.clock());
+    const node = findNode(id);
+    if (level > 0 && node) this.emit({ type: 'founderNode', node, level });
+    return level;
   }
 
   /** Puts a service in a slot of the architecture board's draft (null clears the slot). */
@@ -748,6 +773,7 @@ export class Game {
       // The quarter clock runs on play time.
       const report = tickCorp(s, now, dt);
       if (report) this.emit({ type: 'quarter', report, headline: this.quarterHeadline(report) });
+      if (report?.beat) this.earnRep('beat');
       const autoTaps = effectSum(s, 'autoTapsPerSecond', now);
       if (autoTaps > 0) {
         this.autoTapBudget += autoTaps * dt;
@@ -791,6 +817,8 @@ export class Game {
 
     const adopted = updateRfc(s, now);
     if (adopted) this.emit({ type: 'rfcAdopted', rfc: adopted });
+    // Open-source libraries gather stars on the real clock, away or not: each level pays when it is reached.
+    for (const level of updateLibraries(s, now)) this.emit({ type: 'libraryLevel', level });
 
     const installed = autoInstall(s, now);
     if (installed.count > 0) this.emit({ type: 'autoInstalled', ...installed });

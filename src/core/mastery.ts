@@ -11,18 +11,37 @@ import type { GameState } from './state';
 /** Releases shipped in a stack. */
 export const masteryReleases = (s: GameState, id: LanguageId): number => s.mastery[id] ?? 0;
 
-/** The mastery level this many releases comes to (0 to MASTERY.levels.length). */
-export const levelFor = (releases: number): number => MASTERY.levels.filter((n) => releases >= n).length;
+/** Releases for a mastery level: MASTERY.levels, then MASTERY.beyondStep times the last for each level past them. */
+export function releasesForLevel(level: number): number {
+  const top = MASTERY.levels.length;
+  if (level <= 0) return 0;
+  if (level <= top) return MASTERY.levels[level - 1];
+  return MASTERY.levels[top - 1] * MASTERY.beyondStep ** (level - top);
+}
+
+/** The mastery level this many releases comes to: 0 to MASTERY.levels.length, then one more each time the releases double. */
+export function levelFor(releases: number): number {
+  let level = MASTERY.levels.filter((n) => releases >= n).length;
+  if (level < MASTERY.levels.length) return level;
+  while (level < 60 && releases >= releasesForLevel(level + 1)) level++;
+  return level;
+}
+
+/** A level as shown: "3/5" on the way, then just "7" past the top. */
+export const masteryLabel = (level: number): string => (level <= MASTERY.levels.length ? `${level}/${MASTERY.levels.length}` : `${level}`);
+
+/** True once a stack has taught everything it teaches (MASTERY.levels.length): levels past it only add output. */
+export const mastered = (s: GameState, id: LanguageId): boolean => masteryLevel(s, id) >= MASTERY.levels.length;
 
 export const masteryLevel = (s: GameState, id: LanguageId): number => levelFor(masteryReleases(s, id));
 
 /** Mastery levels over every stack. */
 export const masteryTotal = (s: GameState): number => STACKS.reduce((sum, st) => sum + masteryLevel(s, st.id), 0);
 
-/** Releases in a stack still to ship for its next level, or null at the top. */
-export function masteryNext(s: GameState, id: LanguageId): { at: number; left: number } | null {
-  const at = MASTERY.levels[masteryLevel(s, id)];
-  return at === undefined ? null : { at, left: Math.max(0, at - masteryReleases(s, id)) };
+/** Releases in a stack still to ship for its next level (there is always a next one, past the top further and further away). */
+export function masteryNext(s: GameState, id: LanguageId): { at: number; left: number } {
+  const at = releasesForLevel(masteryLevel(s, id) + 1);
+  return { at, left: Math.max(0, at - masteryReleases(s, id)) };
 }
 
 /** What a stack has taught so far. */
@@ -39,5 +58,3 @@ export function masteryParts(s: GameState): Partial<Mods>[] {
   return parts;
 }
 
-/** A number that changes whenever any stack's level does (for the mods memo). */
-export const masterySignature = (s: GameState): number => STACKS.reduce((sig, st) => sig * (MASTERY.levels.length + 1) + masteryLevel(s, st.id), 0);

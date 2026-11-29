@@ -11,7 +11,8 @@ import { newCorp, type GameState, type QuarterReport } from './state';
  * Cash buys rival companies: their users join yours and they leave the chart. Nothing here ever resets.
  */
 
-const QUARTER_S = CORP.quarterMinutes * 60;
+/** Seconds of play in a quarter (shorter with the founder tree's investor relations). */
+export const quarterSeconds = (s: GameState): number => CORP.quarterMinutes * 60 * mods(s).quarterMul;
 const clamp = (lo: number, hi: number, x: number) => Math.min(hi, Math.max(lo, x));
 
 export const isPublic = (s: GameState): boolean => s.round >= FUNDING.maxRounds;
@@ -20,7 +21,7 @@ export const isPublic = (s: GameState): boolean => s.round >= FUNDING.maxRounds;
 export const quartersStarted = (s: GameState): boolean => s.corp.ipoAt > 0;
 
 /** Revenue per second of play: users × CORP.revenuePerUser over a quarter. */
-export const revenueRate = (s: GameState): number => quarterRunRate(s) / QUARTER_S;
+export const revenueRate = (s: GameState): number => quarterRunRate(s) / quarterSeconds(s);
 
 /** What the users right now would bring in over a whole quarter (with this quarter's plan and the industry's prices). */
 export const quarterRunRate = (s: GameState): number => usersNow(s) * CORP.revenuePerUser * revenueMultiplier(s) * mods(s).revenueMul * planRevenue(s);
@@ -50,13 +51,13 @@ export function pickPlan(s: GameState, id: PlanId): PlanDef | null {
 
 /** How many times over the users grew in the last quarter's worth of play before `now`, from the market's samples (at least 1). */
 function recentGrowth(s: GameState, now: number): number {
-  const from = now - QUARTER_S * 1000;
+  const from = now - quarterSeconds(s) * 1000;
   const sample = s.market.history.find((h) => h.at >= from) ?? s.market.history[0];
   return sample && sample.users > 0 ? Math.max(1, usersNow(s) / sample.users) : 1;
 }
 
 /** Seconds of play left in the quarter. */
-export const quarterLeft = (s: GameState): number => Math.max(0, QUARTER_S - s.corp.elapsed);
+export const quarterLeft = (s: GameState): number => Math.max(0, quarterSeconds(s) - s.corp.elapsed);
 
 /** Revenue this quarter would end on at the current rate. */
 export const quarterProjection = (s: GameState): number => s.corp.revenue + revenueRate(s) * quarterLeft(s);
@@ -66,7 +67,7 @@ export function goPublic(s: GameState, now: number): boolean {
   if (s.corp.ipoAt > 0 || !isPublic(s)) return false;
   // The first guidance reads the trend too: a company that has been doubling every few minutes is expected to keep some of it up.
   const rate = quarterRunRate(s);
-  s.corp = { ...newCorp(), ipoAt: now, endingSeen: s.corp.endingSeen, quarter: 1, startRate: rate, guidance: Math.max(1, rate * CORP.firstGuidance * trendRevenue(recentGrowth(s, now))) };
+  s.corp = { ...newCorp(), ipoAt: now, endingSeen: s.corp.endingSeen, quarter: 1, startRate: rate, guidance: Math.max(1, rate * CORP.firstGuidance * trendRevenue(recentGrowth(s, now)) * mods(s).guidanceMul) };
   return true;
 }
 
@@ -88,7 +89,7 @@ function nextGuidance(s: GameState, rate: number): number {
   // The quarter's revenue without a price rise: making the number by charging more is not growth.
   const usual = Math.max(s.corp.baseRevenue, rate) * (CORP.growth + Math.min(CORP.streakCap, CORP.streakStep * s.corp.streak));
   const trend = s.corp.startRate > 0 ? rate * trendRevenue(rate / s.corp.startRate) : 0;
-  return Math.max(1, usual, trend);
+  return Math.max(1, usual, trend) * mods(s).guidanceMul;
 }
 
 /** Closes the quarter: beat or miss, the stock moves, the board sets the next guidance. */
@@ -96,7 +97,7 @@ function closeQuarter(s: GameState, now: number): QuarterReport {
   const c = s.corp;
   const beat = c.revenue >= c.guidance;
   const surprise = c.guidance > 0 ? c.revenue / c.guidance - 1 : 0;
-  c.stock = Math.max(1, c.stock * (1 + clamp(CORP.stockFloor, CORP.stockCap, surprise)));
+  c.stock = Math.max(1, c.stock * (1 + mods(s).stockMul * clamp(CORP.stockFloor, CORP.stockCap, surprise)));
   const report: QuarterReport = { quarter: c.quarter, revenue: c.revenue, guidance: c.guidance, beat, stock: c.stock, at: now };
   c.reports = [report, ...c.reports].slice(0, CORP.reportsKept);
   if (beat) {
@@ -131,9 +132,9 @@ export function tickCorp(s: GameState, now: number, seconds: number): QuarterRep
   if (!c.ipoAt || seconds <= 0) return null;
   const step = Math.min(seconds, quarterLeft(s));
   earn(s, step);
-  if (c.elapsed < QUARTER_S) return null;
+  if (c.elapsed < quarterSeconds(s)) return null;
   const report = closeQuarter(s, now);
-  const rest = Math.min(seconds - step, QUARTER_S / 2);
+  const rest = Math.min(seconds - step, quarterSeconds(s) / 2);
   if (rest > 0) earn(s, rest);
   return report;
 }
@@ -147,7 +148,7 @@ export function creditCorpAway(s: GameState, seconds: number, rate: number): num
 }
 
 /** Output from the public company: quarters beaten and rivals acquired. */
-export const corpMultiplier = (s: GameState): number => 1 + CORP.beatBonus * s.corp.beats + CORP.acquireBonus * s.market.acquired.length;
+export const corpMultiplier = (s: GameState): number => 1 + CORP.beatBonus * mods(s).beatMul * s.corp.beats + CORP.acquireBonus * s.market.acquired.length;
 
 /* ---------- acquisitions ---------- */
 
@@ -159,7 +160,7 @@ export const rivalsLeft = (s: GameState): RivalDef[] => RIVALS.filter((r) => !s.
  * still a deal with lawyers in it.
  */
 export const acquirePrice = (s: GameState, r: RivalDef, now: number): number =>
-  Math.max(rivalUsers(s, r, now) * CORP.acquireGrowth ** s.market.acquired.length, usersNow(s) * CORP.minTargetShare) * CORP.pricePerUser / (s.corp.stock / 100);
+  (Math.max(rivalUsers(s, r, now) * CORP.acquireGrowth ** s.market.acquired.length, usersNow(s) * CORP.minTargetShare) * CORP.pricePerUser * mods(s).acquireMul) / (s.corp.stock / 100);
 
 export interface Acquisition {
   rival: RivalDef;

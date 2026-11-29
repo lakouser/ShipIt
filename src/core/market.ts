@@ -50,7 +50,7 @@ export function reviewScore(s: GameState, gain: number): number {
   const incidents = incidentsResolved(s) - b.incidents;
   const size = 1.5 * Math.min(1, Number.isFinite(gain) ? gain : 1);
   const polish = clamp(-1, 1, Math.min(0.9, 0.3 * sprints) + Math.min(0.5, 0.1 * bugs) - Math.min(1, 0.2 * escaped) + Math.min(0.5, 0.25 * incidents));
-  return Math.round(clamp(1, 5, 2.5 + size + polish + qualityBonus(s) - compliancePenalty(s)) * 10) / 10;
+  return Math.round(clamp(1, 5, 2.5 + size + polish + qualityBonus(s) - compliancePenalty(s) + mods(s).reviewAdd) * 10) / 10;
 }
 
 /** Average of the last few reviews, or null before the first. */

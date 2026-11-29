@@ -1,7 +1,7 @@
 import { BUILD, CHALLENGE, COMPANY_VALUES, PERK_VALUES, PROJECTS, RFC, SHIP, type ChallengeId, type ProjectDef, type ProjectId } from './content';
 import { coverage, resetCoverage } from './coverage';
 import { companyLevel, projectOf } from './economy';
-import { challengeLevel, mods } from './mods';
+import { challengeCap, challengeLevel, mods } from './mods';
 import { D, Decimal } from './num';
 import { perkEffect } from './perks';
 import { makeMilestone, milestoneBonus } from './quests';
@@ -64,7 +64,7 @@ export function starsPerMinute(s: GameState, now: number): number {
  * Seconds a release's build takes: BUILD.baseS, plus BUILD.perMajorS for every major version cut, up to BUILD.maxS.
  * A challenge release takes CHALLENGE.buildMul times as long.
  */
-export const buildSeconds = (s: GameState): number => Math.min(BUILD.maxS, BUILD.baseS + BUILD.perMajorS * s.major) * (s.challenge ? CHALLENGE.buildMul : 1);
+export const buildSeconds = (s: GameState): number => Math.min(BUILD.maxS, BUILD.baseS + BUILD.perMajorS * s.major) * (s.challenge ? CHALLENGE.buildMul : 1) * mods(s).buildMul;
 
 /** Seconds until this release's build passes (0 once it has, or for a release that began before releases were timed). */
 export function buildLeft(s: GameState, now: number): number {
@@ -146,7 +146,7 @@ export function ship(s: GameState, now: number, rng: Rng, next: ProjectId = 'web
     const done = s.thisRelease.gte(s.challenge.goal);
     const best = s.challengeBest[id];
     const record = done && seconds !== null && (best === undefined || seconds < best);
-    challenge = { id, done, level: done ? Math.min(CHALLENGE.maxLevel, before + 1) : before, first: done && before === 0, record };
+    challenge = { id, done, level: done ? Math.min(challengeCap(s), before + 1) : before, first: done && before === 0, record };
     if (done) {
       s.challengeLevels[id] = challenge.level;
       if (!s.challengesDone.includes(id)) s.challengesDone.push(id);

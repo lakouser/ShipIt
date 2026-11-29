@@ -1,14 +1,15 @@
-import { BOSSES, FOUNDER_TRAITS, MASTERY, MILESTONE, RULES, TRAITS, type FounderTraitId, type IndustryId } from '../core/content';
+import { BOSSES, FOUNDER_TRAITS, MILESTONE, RULES, TERMS, TRAITS, type FounderTraitId, type IndustryId } from '../core/content';
 import { language } from '../core/economy';
 import { effectActive } from '../core/effects';
 import { standing } from '../core/market';
 import type { Game, GameEvent } from '../core/game';
 import { mailDef } from '../core/mail';
 import { clock, D, fmt, fmtMoney, fmtRate, setNotation, type Decimal } from '../core/num';
-import { foundStartup, industryOf } from '../core/founder';
+import { companyHeat, foundStartup, industryOf, type FoundPlan } from '../core/founder';
 import { deserialize, exportSave, importSave, serialize } from '../core/save';
 import { currentVersion } from '../core/ship';
 import { rfcDone } from '../core/rfcs';
+import { masteryLabel } from '../core/mastery';
 import type { Platform } from '../platform';
 import type { BackupKind, SaveMeta, SaveStore } from '../platform/saves';
 import type { BackupRow } from './panels/settings';
@@ -126,7 +127,7 @@ export class App {
       hapticsSupported: platform.haptics.supported,
       version: `v${__APP_VERSION__}`,
       duck: () => this.workspace.pokeDuck(),
-      found: (trait, industry) => this.found(trait, industry),
+      found: (trait, industry, plan) => this.found(trait, industry, plan),
     });
     this.keycap = new Keycap(
       $<HTMLButtonElement>('#key'),
@@ -212,12 +213,12 @@ export class App {
   }
 
   /** Sells the company and loads the next one (after the true ending). */
-  private found(trait: FounderTraitId, industry: IndustryId): void {
+  private found(trait: FounderTraitId, industry: IndustryId, plan: FoundPlan): void {
     const g = this.game;
     const now = g.now();
     // The new company is worked out on a copy: the game on screen only changes once its save is kept somewhere.
     const next = deserialize(serialize(g.state, now), now);
-    if (!next || !foundStartup(next, trait, now, industry)) return;
+    if (!next || !foundStartup(next, trait, now, industry, plan)) return;
     // Its progress starts from nothing, so it has to replace the old save on purpose (like an import), or the save
     // with the most progress would win the next load. The company left behind stays restorable from cfg.
     this.switchTo(serialize(next, now), 'found');
@@ -247,6 +248,10 @@ export class App {
       this.editor.log(`company ${s.founder.exits + 1}. you start as ${trait?.name ?? 'a founder'}${trait ? `: ${trait.rule}` : ''}. trophies, rfcs, stack mastery and workflows came with you`, 'ok');
       const industry = industryOf(s);
       if (industry.id !== 'devtools') this.editor.log(`this one is a ${industry.name.toLowerCase()} company: ${industry.rules.join(', ')}`, 'info');
+      const heat = companyHeat(s);
+      if (heat > 0) this.editor.log(`founded at heat ${heat}: ${s.founder.terms.map((id) => TERMS.find((t) => t.id === id)?.rule ?? id).join(', ')}`, 'warn');
+      const lib = s.founder.libraries[s.founder.libraries.length - 1];
+      if (lib) this.editor.log(`the last company is open source now: github.com/you/${lib.name}. reputation ${Math.floor(s.founder.rep)}, more/founder`, 'info');
     }
     this.watchSaves(returning);
     if (returning) g.creditTimeAway((g.now() - s.savedAt) / 1000);
@@ -493,7 +498,15 @@ export class App {
         break;
       case 'mastery':
         this.feedback('reward');
-        this.events.push('star', 'mastery', `${stackName(e.stack).toLowerCase()} ${e.level}/${MASTERY.levels.length}${e.perk ? ` · ${e.perk.name}: ${e.perk.rule}` : ' · more output, for good'}`, 5200);
+        this.events.push('star', 'mastery', `${stackName(e.stack).toLowerCase()} ${masteryLabel(e.level)}${e.perk ? ` · ${e.perk.name}: ${e.perk.rule}` : ' · more output, for good'}`, 5200);
+        break;
+      case 'libraryLevel':
+        this.feedback('reward');
+        this.events.push('star', 'open source', `${e.level.library.name} level ${e.level.level} · +${e.level.rep} reputation`, 5200);
+        if (tab === 'founder') this.panels.render();
+        break;
+      case 'founderNode':
+        this.panels.render();
         break;
       case 'planPicked':
         this.feedback('click');
