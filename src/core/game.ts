@@ -33,6 +33,7 @@ import {
   type FounderNodeDef,
   type FounderNodeId,
   type FounderTraitId,
+  type FundingOfferId,
   type IncidentKind,
   type IndustryId,
   type IssueKind,
@@ -70,6 +71,7 @@ import { answerMail, markRead, updateMail, type MailAnswer } from './mail';
 import { abandonChallenge, buySkill, cutMajor, majorTabUnlocked, startChallenge, type MajorResult } from './major';
 import { addQuietTime, headline, marketOnMajor, marketOnRaise, marketOnShip, renameApp, reviewScore, startReleaseCounters, updateMarket, type MarketNews, type ShipNews } from './market';
 import { readMan } from './man';
+import { accruePayroll, payArrears, payday, type Payday } from './payroll';
 import { masteryLevel } from './mastery';
 import type { Decimal } from './num';
 import { buyPerk, perkEffect } from './perks';
@@ -126,7 +128,7 @@ export type GameEvent =
   | { type: 'refactored'; refactor: { cost: Decimal; cleared: number } }
   | { type: 'debtHigh'; debt: number }
   | { type: 'applicant'; dev: Developer }
-  | { type: 'hired'; dev: Developer; cost: Decimal }
+  | { type: 'hired'; dev: Developer; cost: number }
   | { type: 'assigned'; dev: Developer }
   | { type: 'letGo'; dev: Developer }
   | { type: 'bossIncoming'; boss: Boss }
@@ -157,6 +159,8 @@ export type GameEvent =
   | { type: 'founderNode'; node: FounderNodeDef; level: number }
   | { type: 'libraryLevel'; level: LibraryLevel }
   | { type: 'rep'; amount: number; reason: RepReason }
+  | { type: 'payday'; payday: Payday; version: string }
+  | { type: 'backPaid' }
   | { type: 'devPromoted'; promotion: Promotion; away: boolean }
   | { type: 'mastery'; stack: LanguageId; level: number; perk: MasteryPerk | null }
   | { type: 'planPicked'; plan: PlanDef };
@@ -397,8 +401,9 @@ export class Game {
   }
 
   /** Raises the next round; the next run is written in `stack` (the current one if not given). */
-  raise(stack?: LanguageId): RaiseResult | null {
-    const result = raiseRound(this.state, this.clock(), this.rng, stack);
+  /** Raises the next round on a term sheet (standard if not given), rewriting in `stack`. */
+  raise(stack?: LanguageId, offer: FundingOfferId = 'standard'): RaiseResult | null {
+    const result = raiseRound(this.state, this.clock(), this.rng, stack, offer);
     if (!result) return null;
     startReleaseCounters(this.state);
     this.emit({ type: 'raised', result });
@@ -417,6 +422,7 @@ export class Game {
     const headline = marketOnMajor(s, this.clock(), this.rng, result.version);
     this.emit({ type: 'majorCut', result });
     if (headline) this.emit({ type: 'news', headline });
+    this.payday(result.version);
     return result;
   }
 
@@ -529,6 +535,13 @@ export class Game {
     this.state.milestone = makeMilestone(this.state);
     this.emit({ type: 'founded', result, exits: this.state.founder.exits });
     return true;
+  }
+
+  /** Release day: the team is paid what has built up since the last one (and any back pay), as far as the cash goes. */
+  private payday(version: string): void {
+    const s = this.state;
+    if (s.payroll.accrued <= 0 && s.payroll.arrears <= 0) return;
+    this.emit({ type: 'payday', payday: payday(s), version });
   }
 
   /** Reputation for a deal, from the second company on. */
@@ -673,6 +686,7 @@ export class Game {
     startReleaseCounters(s);
     this.emit({ type: 'shipped', result, totalStars: s.stars, auto });
     this.emit({ type: 'reviewed', news });
+    this.payday(result.version);
     // The release may have taught the next thing its language has to teach.
     const level = masteryLevel(s, stack);
     if (level > fluency) this.emit({ type: 'mastery', stack, level, perk: MASTERY_PERKS[stack].find((p) => p.level === level) ?? null });
@@ -774,6 +788,8 @@ export class Game {
       const report = tickCorp(s, now, dt);
       if (report) this.emit({ type: 'quarter', report, headline: this.quarterHeadline(report) });
       if (report?.beat) this.earnRep('beat');
+      // Salaries build up while playing (paid on release day); back pay goes out the moment there is cash for it.
+      accruePayroll(s, dt);
       const autoTaps = effectSum(s, 'autoTapsPerSecond', now);
       if (autoTaps > 0) {
         this.autoTapBudget += autoTaps * dt;
@@ -789,6 +805,7 @@ export class Game {
     // Debt builds while playing, not over time away.
     if (dt <= OFFLINE.thresholdS && tickDebt(s, now, dt)) this.emit({ type: 'debtHigh', debt: s.debt });
 
+    if (payArrears(s)) this.emit({ type: 'backPaid' });
     for (const id of pruneEffects(s, now)) this.emit({ type: 'effectEnded', id });
 
     const result = resolveSprint(s, now, this.rng);

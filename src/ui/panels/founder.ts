@@ -45,6 +45,7 @@ export function renderFounder(game: Game): string {
       <div class="chk"><span>this company</span><b>${esc(industry.name.toLowerCase())} · heat ${companyHeat(s)}</b></div>
       <small class="cm">${hl(`signed: ${termsText(s)}`)}</small>
       <div class="chk"><span>sells for</span><b>${exit.rep} reputation</b></div>
+      <small class="cm">${hl(`you own ${Math.round(exit.ownership * 100)}% of it: the sale pays x${fmt(Math.round((REP.ownershipBase + exit.ownership) * 100) / 100)} for that`)}</small>
       ${exit.first ? `<small class="cm">${hl(`the first company sold in its industry: x${REP.firstIndustry}`)}</small>` : ''}
       <div class="rules">${hl(`each point of reputation adds ${Math.round(REP.outputPer * 100)}% to all output for good, spent or not. a sale pays ${REP.base}; from the second company on every round pays ${REP.perRound}, the ipo ${REP.ipo}, the nth rival bought n/${1 / REP.perRival} and every quarter beaten ${REP.perBeat}, as they happen. all of it is worth x${fmt(heatMultiplier(s))} at this company's heat.`)}</div>
     </div></div>`;

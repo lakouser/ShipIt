@@ -3,7 +3,7 @@ import { CORP, FUNDING, STACKS } from '../core/content';
 import { starBonus } from '../core/economy';
 import type { RaiseResult } from '../core/funding';
 import type { MajorResult } from '../core/major';
-import { fmt, fmtMul } from '../core/num';
+import { fmt, fmtMoney, fmtMul } from '../core/num';
 import type { ShipResult } from '../core/ship';
 import { esc, prefersReducedMotion } from './dom';
 import { BOAT } from './icons';
@@ -241,8 +241,8 @@ export function playRoundSplash(r: RaiseResult): Promise<void> {
         <div class="mlabel">round closed</div>
         <div class="mlog">
           ${ok(`${fmt(r.starsBefore)} stars and every dotfile traded in`)}
-          ${ok(`x${FUNDING.outputPerRound} output, permanently`)}
-          ${ok(`+${r.equity} equity to spend on the company`)}
+          ${ok(`x${r.offer.output} output, permanently`)}
+          ${ok(`${fmtMoney(r.amount)} in the bank for ${Math.round(r.offer.share * 100)}% of the company: you own ${Math.round(r.ownership * 100)}%`)}
           ${ok(r.round >= FUNDING.maxRounds ? `the company is public. this run is written in ${lang}` : `new packages unlocked. rewriting everything in ${lang}`)}
         </div>
         <div class="mhint">press any key or tap to continue</div>
@@ -299,7 +299,7 @@ export function playMajorSplash(r: MajorResult, xpAfter: number): Promise<void> 
           ${ok(`${fmt(r.starsBanked)} stars banked`)}
           ${ok(`+${fmt(r.xp)} xp (${fmt(xpAfter)} in total): stars from shipping grow with every point`)}
           ${ok('stars, dotfiles, releases and packages start over')}
-          ${ok('funding, equity, the team, skills and users stay')}
+          ${ok('funding, cash, the team, skills and users stay')}
         </div>
         <div class="mhint">press any key or tap to continue</div>
       </div>

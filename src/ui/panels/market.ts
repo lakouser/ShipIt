@@ -126,7 +126,7 @@ export function refreshMarket(game: Game, root: HTMLElement, fullChart: boolean)
   setHtml(root.querySelector('[data-mk-inbox]'), waiting ? `${tint('num', waiting)} waiting from the team` : '<span class="cm">inbox zero</span>');
 
   if (s.corp.ipoAt) {
-    setHtml(root.querySelector('[data-acq-cash]'), tint('star', fmtMoney(s.corp.cash)));
+    setHtml(root.querySelector('[data-acq-cash]'), tint('star', fmtMoney(s.cash)));
     const offers = rivalsLeft(s)
       .map((r) => ({ r, price: acquirePrice(s, r, now) }))
       .sort((a, b) => a.price - b.price)
@@ -142,7 +142,7 @@ export function refreshMarket(game: Game, root: HTMLElement, fullChart: boolean)
       setText(btn.firstElementChild, hearingNeeded(s, r.id) ? (now < s.corp.hearingRetryAt ? `hearing in ${clock((s.corp.hearingRetryAt - now) / 1000)}` : 'buy · hearing') : 'buy');
       btn.disabled = !ok;
       btn.classList.toggle('ok', ok);
-      btn.style.setProperty('--p', `${ok ? 0 : Math.min(100, (s.corp.cash / price) * 100).toFixed(1)}%`);
+      btn.style.setProperty('--p', `${ok ? 0 : Math.min(100, (s.cash / price) * 100).toFixed(1)}%`);
       setText(btn.lastElementChild, fmtMoney(price));
     });
   }

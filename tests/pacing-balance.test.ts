@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FUNDING, type LanguageId, type ProjectId, type SegmentId } from '../src/core/content';
+import { FUNDING, type FundingOfferId, type LanguageId, type ProjectId, type SegmentId } from '../src/core/content';
 import { simulate } from './sim';
 
 /** The median of some numbers. */
@@ -37,5 +37,18 @@ describe('balance', () => {
         simulate({ minutes: 200, tapsPerSecond: 4, engaged: true, stacks: [id], until: (s) => s.round >= FUNDING.maxRounds }).raises.find((r) => r.round === FUNDING.maxRounds)?.minute ?? 200,
     );
     expect(Math.min(...ipo)).toBeGreaterThan(median(ipo) * 0.75);
+  }, 300_000);
+
+  it('a bigger cheque grows the company faster, but never runs away with it', () => {
+    const offers: FundingOfferId[] = ['lean', 'standard', 'big'];
+    const [lean, standard, big] = offers.map(
+      (id) =>
+        simulate({ minutes: 200, tapsPerSecond: 4, engaged: true, funding: id, until: (s) => s.round >= FUNDING.maxRounds }).raises.find((r) => r.round === FUNDING.maxRounds)?.minute ?? 200,
+    );
+    // The trade: speed now (a bigger cheque) against more of the company when it's sold (a smaller one).
+    expect(big).toBeLessThan(standard);
+    expect(lean).toBeGreaterThan(standard);
+    expect(big).toBeGreaterThan(standard * 0.75);
+    expect(lean).toBeLessThan(standard * 1.25);
   }, 300_000);
 });

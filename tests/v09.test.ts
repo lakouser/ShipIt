@@ -90,7 +90,9 @@ describe('reputation', () => {
     });
     const v = exitValue(t.state);
     expect(v).toMatchObject({ heat: 3, first: true });
-    expect(v.rep).toBe(Math.round(REP.base * (1 + REP.perHeat * 3) * REP.firstIndustry));
+    expect(v.rep).toBe(Math.round(REP.base * (1 + REP.perHeat * 3) * REP.firstIndustry * (REP.ownershipBase + 1)));
+    t.state.ownership = 0.3;
+    expect(exitValue(t.state).rep).toBe(Math.round(REP.base * (1 + REP.perHeat * 3) * REP.firstIndustry * (REP.ownershipBase + 0.3)));
     t.state.founder.records.devtools = { heat: 0, minutes: 100 };
     expect(exitValue(t.state).first).toBe(false);
   });
@@ -102,7 +104,7 @@ describe('reputation', () => {
       s.market.users = 1e6;
       s.corp.ipoAt = 1;
       s.corp.quarter = 1;
-      s.corp.cash = 1e40;
+      s.cash = 1e40;
     });
     expect(first.game.acquire(RIVALS[0].id)).not.toBeNull();
     expect(first.state.founder.rep).toBe(0);
@@ -112,7 +114,7 @@ describe('reputation', () => {
       s.market.users = 1e6;
       s.corp.ipoAt = 1;
       s.corp.quarter = 1;
-      s.corp.cash = 1e40;
+      s.cash = 1e40;
       s.founder.exits = 1;
       s.founder.terms = ['down'];
     });

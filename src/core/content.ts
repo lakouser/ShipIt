@@ -390,10 +390,6 @@ export const TEAM = {
   baseSlots: 3,
   /** After a hire or a pass, the next applicant comes this many seconds later. */
   applicantGapS: 240,
-  /** Hiring costs this many seconds of typical output (at least minHire), times 1 + hireStep per developer already hired. */
-  hireSeconds: 90,
-  hireStep: 0.5,
-  minHire: 5_000,
   /** Effect of one new hire (times their trait) in each role; promotions raise it (see levelBonus). */
   featuresAuto: 0.07,
   sprintReward: 0.14,
@@ -541,12 +537,67 @@ export const STACKS: readonly StackDef[] = [
 /** The editor's languages in the order the old rotation used (round 1 Rust, 2 Go, 3 Python), for saves from before stacks. */
 export const LANGUAGES: readonly LanguageId[] = ['ts', 'rs', 'go', 'py'];
 
+export type FundingOfferId = 'lean' | 'standard' | 'big';
+
+export interface FundingOffer {
+  id: FundingOfferId;
+  name: string;
+  /** The share of the company sold. */
+  share: number;
+  /** What the round multiplies all output by, for good. */
+  output: number;
+}
+
 export const FUNDING = {
   /** Stars needed to raise each round. */
   starsPerRound: [200, 3_500, 120_000, 4_000_000, 70_000_000],
-  /** Each round raised multiplies all output by this. */
+  /** A standard round multiplies all output by this (saves from before the offers raised every round at it). */
   outputPerRound: 3,
   maxRounds: ROUNDS.length - 1,
+  /**
+   * Each round is a choice of term sheet from the investors: a smaller cheque for less of the company, or a bigger one
+   * for more. A bigger cheque grows the company faster (more output for good); a smaller one leaves the founder more
+   * of it when it is sold.
+   */
+  offers: [
+    { id: 'lean', name: 'lean', share: 0.1, output: 2.5 },
+    { id: 'standard', name: 'standard', share: 0.2, output: 3 },
+    { id: 'big', name: 'big cheque', share: 0.3, output: 3.5 },
+  ] as readonly FundingOffer[],
+  /** The company is valued at this many quarters of revenue at its current run rate (never less than the round's floor)... */
+  valuationQuarters: 8,
+  /** ...floors for each round's valuation (Seed, A, B, C, the IPO): a round always raises something worth having. */
+  valuationFloor: [5e6, 25e6, 150e6, 1e9, 8e9] as readonly number[],
+};
+
+/**
+ * Money: the company's bank. Users pay from the first release (MARKET revenue), investors pay at every round, and cash
+ * buys company perks, hires and payroll, and after the IPO plans and rivals. Prices grow with the company: MONEY.stage
+ * is the dollar scale before Seed and after each round.
+ */
+export const MONEY = {
+  /** What the founder puts in from savings: every company starts with this in the bank. */
+  startCash: 20_000,
+  stage: [50_000, 1e6, 1e7, 1e8, 1e9, 1e10] as readonly number[],
+};
+
+/**
+ * Payroll. Each developer earns a salary for every minute of play (time away pays nobody and earns nothing extra), set
+ * by their level and the company's round. What has built up is paid on release day: every ship, major version and
+ * challenge release settles it. Cash never goes below zero: what can't be paid is owed as back pay, and while any is
+ * owed the team works at unpaidStrength until it is cleared (it is paid the moment cash comes in).
+ */
+export const PAYROLL = {
+  /** A junior's salary per minute of play, before Seed and after each round. */
+  perMinute: [1_000, 20_000, 150_000, 1.5e6, 15e6, 100e6] as readonly number[],
+  /** Each promotion raises a salary by this (less than the 25% it adds to their work). */
+  levelStep: 0.2,
+  /** A 10x engineer wants more. */
+  tenxMul: 1.5,
+  /** A hire's signing bonus: this many minutes of their salary. */
+  signingMinutes: 5,
+  /** What the team does while it is owed back pay. */
+  unpaidStrength: 0.5,
 };
 
 export interface CompanyPerkDef {
@@ -554,7 +605,7 @@ export interface CompanyPerkDef {
   name: string;
   summary: string;
   maxLevel: number;
-  /** Equity for level n+1 = baseCost + costStep * n. */
+  /** Price for level n+1 = (baseCost + costStep * n) × MONEY.stage at the round the company is in. */
   baseCost: number;
   costStep: number;
 }
@@ -1325,8 +1376,10 @@ export const TERMS: readonly TermDef[] = [
  */
 export const REP = {
   /** A sale pays base (× firstIndustry for the first company sold in an industry)... */
-  base: 30,
+  base: 36,
   firstIndustry: 1.5,
+  /** ...× (ownershipBase + the share of the company the founder still owns when it is sold)... */
+  ownershipBase: 0.5,
   /**
    * ...each round before the IPO, the IPO and each quarter beaten (up to beatCap a company) pay these as they happen,
    * and the nth rival bought pays perRival × n (the big deals at the end pay most: 30 for all fifteen)...

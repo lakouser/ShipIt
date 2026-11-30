@@ -203,7 +203,7 @@ describe('the IPO and quarters', () => {
     expect(t.state.corp.beats).toBe(1);
     expect(t.state.corp.streak).toBe(1);
     expect(t.state.corp.stock).toBeGreaterThan(100);
-    expect(t.state.corp.cash).toBeGreaterThan(0);
+    expect(t.state.cash).toBeGreaterThan(0);
     expect(corpMultiplier(t.state)).toBeCloseTo(output + CORP.beatBonus);
     // The board wants growth: flat users miss the next one.
     expect(t.state.corp.guidance).toBeGreaterThan(quarterRunRate(t.state));
@@ -223,15 +223,17 @@ describe('the IPO and quarters', () => {
     t.game.tick();
     expect(t.state.corp.quarter).toBe(1);
     expect(t.state.corp.elapsed).toBe(0);
-    expect(t.state.corp.cash).toBeGreaterThan(0);
+    expect(t.state.cash).toBeGreaterThan(0);
   });
 
   it('acquisitions take rivals off the chart, add their users and get dearer', () => {
     const t = preIpo();
     t.game.raise();
-    expect(t.game.acquire('hello')).toBeNull(); // no cash yet
+    // The IPO's cheque is in the bank: spend it to check that a rival needs the cash.
+    t.state.cash = 0;
+    expect(t.game.acquire('hello')).toBeNull();
     const price = acquirePrice(t.state, RIVALS[0], t.now);
-    t.state.corp.cash = price * 10;
+    t.state.cash = price * 10;
     const users = t.state.market.users;
     const rivalCount = chart(t.state, t.now).length;
     const output = chartMultiplier(t.state, t.now);
@@ -353,7 +355,8 @@ describe('saves', () => {
       s.tests = D(5);
       s.written = D(50);
       s.issues = { open: ['bug', 'support'], nextAt: 123, reviewBoost: 0.3 };
-      s.corp = { ...s.corp, ipoAt: 9, endingSeen: true, quarter: 4, elapsed: 30, revenue: 7, guidance: 8, cash: 99, stock: 140, beats: 2, streak: 1, reports: [{ quarter: 3, revenue: 1, guidance: 2, beat: false, stock: 90, at: 4 }] };
+      s.cash = 99;
+      s.corp = { ...s.corp, ipoAt: 9, endingSeen: true, quarter: 4, elapsed: 30, revenue: 7, guidance: 8, stock: 140, beats: 2, streak: 1, reports: [{ quarter: 3, revenue: 1, guidance: 2, beat: false, stock: 90, at: 4 }] };
       s.market.acquired = ['hello', 'nobody'];
       s.challengeLevels = { legacy: 3 };
       s.challengeBest = { legacy: 600 };

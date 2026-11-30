@@ -25,7 +25,7 @@ function nearMonopoly(s: GameState, now = 1_000_000): void {
   s.corp.ipoAt = now;
   s.corp.quarter = 1;
   s.market.acquired = RIVALS.slice(0, -1).map((r) => r.id);
-  s.corp.cash = 1e40;
+  s.cash = 1e40;
 }
 
 describe('the architecture board', () => {
@@ -434,7 +434,8 @@ describe('founding again', () => {
     expect(t.game.foundStartup('hacker')).toBe(true);
     const s = t.state;
     // The first company sold in an industry pays half again; this one beat no quarters and signed no terms.
-    expect(s.founder).toMatchObject({ exits: 1, traits: ['hacker'], industry: 'devtools', played: ['devtools'], terms: [], rep: REP.base * REP.firstIndustry, repSpent: 0 });
+    // It never raised (the test skipped the rounds), so the founder owns all of it.
+    expect(s.founder).toMatchObject({ exits: 1, traits: ['hacker'], industry: 'devtools', played: ['devtools'], terms: [], rep: Math.round(REP.base * REP.firstIndustry * (REP.ownershipBase + 1)), repSpent: 0 });
     expect(s.founder.records.devtools?.heat).toBe(0);
     expect(s.founder.libraries.map((l) => [l.industry, l.heat, l.level])).toEqual([['devtools', 0, 0]]);
     expect(s.achievements).toEqual(['hello', 'ship']);

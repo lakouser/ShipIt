@@ -6,9 +6,10 @@ import { mixIn, revenueMultiplier } from './roadmap';
 import { newCorp, type GameState, type QuarterReport } from './state';
 
 /*
- * After the IPO the company reports every quarter (CORP.quarterMinutes of play). Users bring in revenue; the board
- * sets guidance; beating it lifts the stock and adds a permanent output bonus, missing it only costs the stock.
- * Cash buys rival companies: their users join yours and they leave the chart. Nothing here ever resets.
+ * Users pay from the first release: CORP.revenuePerUser a quarter each, on the play clock, into the company's bank
+ * (s.cash). After the IPO the company also reports every quarter (CORP.quarterMinutes of play): the board sets guidance;
+ * beating it lifts the stock and adds a permanent output bonus, missing it only costs the stock. Cash buys rival
+ * companies: their users join yours and they leave the chart. Nothing here ever resets.
  */
 
 /** Seconds of play in a quarter (shorter with the founder tree's investor relations). */
@@ -33,7 +34,7 @@ const baseRunRate = (s: GameState): number => quarterRunRate(s) / planRevenue(s)
  * Cash a plan costs to pick right now: its share of the cash held, but never less than that share of a quarter's
  * revenue (without the plan), so a plan is never free right after the cash went on a rival.
  */
-export const planCost = (s: GameState, id: PlanId): number => planShare(id) * Math.max(s.corp.cash, baseRunRate(s));
+export const planCost = (s: GameState, id: PlanId): number => planShare(id) * Math.max(s.cash, baseRunRate(s));
 
 /** Picks the plan for the quarter in progress, if the cash is there. */
 export function pickPlan(s: GameState, id: PlanId): PlanDef | null {
@@ -41,8 +42,8 @@ export function pickPlan(s: GameState, id: PlanId): PlanDef | null {
   if (!def || !canPlan(s)) return null;
   const c = s.corp;
   const cost = planCost(s, id);
-  if (cost > c.cash) return null;
-  c.cash -= cost;
+  if (cost > s.cash) return null;
+  s.cash -= cost;
   if (id === 'buyback') c.stock *= PLAN.buybackStock;
   c.plan = id;
   s.stats.plans++;
@@ -122,14 +123,21 @@ function earn(s: GameState, seconds: number): void {
   const earned = revenueRate(s) * seconds;
   c.revenue += earned;
   c.baseRevenue += earned / planRevenue(s);
-  c.cash += earned;
+  s.cash += earned;
   c.elapsed += seconds;
 }
 
-/** Runs the quarter clock over `seconds` of play. Returns the report when a quarter ends (the rest of the time goes to the next). */
+/**
+ * Revenue over `seconds` of play, and after the IPO the quarter clock. Returns the report when a quarter ends (the rest
+ * of the time goes to the next). Before the IPO users still pay; there is just no board to report to.
+ */
 export function tickCorp(s: GameState, now: number, seconds: number): QuarterReport | null {
   const c = s.corp;
-  if (!c.ipoAt || seconds <= 0) return null;
+  if (seconds <= 0) return null;
+  if (!c.ipoAt) {
+    s.cash += revenueRate(s) * seconds;
+    return null;
+  }
   const step = Math.min(seconds, quarterLeft(s));
   earn(s, step);
   if (c.elapsed < quarterSeconds(s)) return null;
@@ -141,9 +149,9 @@ export function tickCorp(s: GameState, now: number, seconds: number): QuarterRep
 
 /** Revenue while away comes in at the offline rate; the quarter clock waits. Returns the cash earned. */
 export function creditCorpAway(s: GameState, seconds: number, rate: number): number {
-  if (!s.corp.ipoAt || seconds <= 0) return 0;
+  if (seconds <= 0) return 0;
   const cash = revenueRate(s) * seconds * rate;
-  s.corp.cash += cash;
+  s.cash += cash;
   return cash;
 }
 
@@ -176,7 +184,7 @@ export const hearingOn = (s: GameState): boolean => !!s.corp.hearing && s.boss?.
 
 /** True when the purchase of `r` could go ahead (or go to a hearing) right now. */
 export const canAcquire = (s: GameState, r: RivalDef, now: number): boolean =>
-  quartersStarted(s) && !s.market.acquired.includes(r.id) && s.corp.cash >= acquirePrice(s, r, now) && !(hearingNeeded(s, r.id) && (now < s.corp.hearingRetryAt || hearingOn(s)));
+  quartersStarted(s) && !s.market.acquired.includes(r.id) && s.cash >= acquirePrice(s, r, now) && !(hearingNeeded(s, r.id) && (now < s.corp.hearingRetryAt || hearingOn(s)));
 
 /**
  * Buys a rival: its users (CORP.keepUsers of them) join yours and it leaves the chart for good. The last one needs
@@ -187,11 +195,11 @@ export function acquire(s: GameState, id: string, now: number, cleared = false):
   if (!quartersStarted(s) || !r || s.market.acquired.includes(id)) return null;
   const last = hearingNeeded(s, id);
   if (last && !cleared) return null;
-  const price = cleared ? Math.min(s.corp.cash, acquirePrice(s, r, now)) : acquirePrice(s, r, now);
-  if (s.corp.cash < price) return null;
+  const price = cleared ? Math.min(s.cash, acquirePrice(s, r, now)) : acquirePrice(s, r, now);
+  if (s.cash < price) return null;
   const m = s.market;
   const users = rivalUsers(s, r, now) * CORP.keepUsers;
-  s.corp.cash -= price;
+  s.cash -= price;
   // The users who come with a company are nobody in particular: every segment's share thins out.
   mixIn(s, usersNow(s), users, null);
   if (last) {

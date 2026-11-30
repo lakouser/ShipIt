@@ -1,4 +1,4 @@
-import type { ChallengeId, EffectId, ForkId, ForkPolicy, FounderNodeId, FounderTraitId, IncidentKind, IndustryId, LanguageId, PlanId, ProjectId, RfcId, RoleId, RuleAction, RuleTrigger, SegmentId, ServiceId, TermId, UpgradeKind, WorkflowId } from '../../core/content';
+import type { ChallengeId, EffectId, ForkId, ForkPolicy, FounderNodeId, FounderTraitId, FundingOfferId, IncidentKind, IndustryId, LanguageId, PlanId, ProjectId, RfcId, RoleId, RuleAction, RuleTrigger, SegmentId, ServiceId, TermId, UpgradeKind, WorkflowId } from '../../core/content';
 import type { DevAction } from '../../core/dev';
 import type { FoundPlan } from '../../core/founder';
 import type { Game, UnlockTab } from '../../core/game';
@@ -91,6 +91,8 @@ export class Panels {
   private project: ProjectId = 'webapp';
   /** The stack picked for the next run (a round or a major version); null for this run's. */
   private stack: LanguageId | null = null;
+  /** The term sheet picked for the next round. */
+  private offer: FundingOfferId = 'standard';
   private readonly mailView: MailView = { openMail: null };
   private openMan: string | null = null;
   private duckLine = '';
@@ -225,7 +227,7 @@ export class Panels {
       : tab === 'dotfiles' ? renderDotfiles(g)
       : tab === 'auto' ? renderAuto(g)
       : tab === 'major' ? renderMajor(g, this.armedAction, this.stack)
-      : tab === 'round' ? renderRound(g, this.stack, this.foundView, this.plan)
+      : tab === 'round' ? renderRound(g, this.stack, this.foundView, this.plan, this.offer)
       : tab === 'team' ? renderTeam(g, this.letGoArmed)
       : tab === 'mail' ? renderMail(g, this.mailView)
       : tab === 'issues' ? renderIssues(g)
@@ -335,7 +337,7 @@ export class Panels {
       case 'auto':
         return autoKey(g);
       case 'round':
-        return `${roundKey(g)}|${this.foundView.trait}|${this.foundView.second}|${this.foundView.industry}|${this.foundView.terms.join(',')}|${this.foundView.armed}|${this.plan}`;
+        return `${roundKey(g)}|${this.offer}|${this.foundView.trait}|${this.foundView.second}|${this.foundView.industry}|${this.foundView.terms.join(',')}|${this.foundView.armed}|${this.plan}`;
       case 'team':
         return teamKey(g);
       case 'mail':
@@ -381,7 +383,7 @@ export class Panels {
     else if (tab === 'issues') refreshIssues(g, this.root);
     else if (tab === 'ship') refreshShip(g, this.root, this.shipView());
     else if (tab === 'dotfiles') refreshDotfiles(g, this.root);
-    else if (tab === 'round') refreshRound(g, this.root, this.raiseArmed, this.stack);
+    else if (tab === 'round') refreshRound(g, this.root, this.raiseArmed, this.stack, this.offer);
     else if (tab === 'team') refreshTeam(g, this.root);
     else if (tab === 'major') refreshMajor(g, this.root, this.armedAction, this.stack);
     else if (tab === 'market') refreshMarket(g, this.root, this.fullChart);
@@ -490,6 +492,10 @@ export class Panels {
       v.terms = v.terms.includes(id) ? v.terms.filter((t) => t !== id) : [...v.terms, id];
       v.armed = false;
       this.render();
+    } else if (d.offer) {
+      this.offer = d.offer as FundingOfferId;
+      this.disarmRaise();
+      this.render();
     } else if (d.buynode) {
       if (this.game.buyFounderNode(d.buynode as FounderNodeId)) this.done();
     } else if (d.industry) {
@@ -545,7 +551,7 @@ export class Panels {
         this.disarmRaise();
         const stack = this.stack ?? undefined;
         this.stack = null;
-        this.game.raise(stack);
+        this.game.raise(stack, this.offer);
       } else {
         this.raiseArmed = true;
         this.raiseTimer = window.setTimeout(() => this.disarmRaise(), ARM_MS);

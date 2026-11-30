@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHALLENGE, FUNDING, MAJOR } from '../src/core/content';
+import { CHALLENGE, FUNDING, MAJOR, MONEY } from '../src/core/content';
 import { perSecond, perTap } from '../src/core/economy';
 import { challengeGoal, starsForNextXp, xpAvailable, xpForStars } from '../src/core/major';
 import { mods } from '../src/core/mods';
@@ -39,10 +39,10 @@ describe('major versions', () => {
     expect(starsForNextXp(t.state)).toBe(8 * K);
   });
 
-  it('bank the stars for XP and start the next major, keeping funding and equity', () => {
+  it('bank the stars for XP and start the next major, keeping funding and cash', () => {
     const t = testGame((s) => {
       s.round = IPO;
-      s.equity = 12;
+      s.cash = 12e6;
       s.company = { brand: 2 };
       s.stars = 1.5 * K;
       s.starsSpent = 300;
@@ -65,7 +65,7 @@ describe('major versions', () => {
     expect(t.state.lines.toNumber()).toBe(0);
     expect(t.state.releaseLog[0]).toMatchObject({ version: '1.0', xp: 1 });
     // kept
-    expect([t.state.round, t.state.equity, t.state.company.brand]).toEqual([IPO, 12, 2]);
+    expect([t.state.round, t.state.cash, t.state.company.brand]).toEqual([IPO, 12e6, 2]);
     expect(t.state.achievements).toEqual(['hello']);
     expect(t.state.questBonus.tap).toBe(0.5);
     expect(t.state.workflows.deps).toBe(false);
@@ -228,7 +228,11 @@ describe('saves', () => {
     const v3 = { v: 3, release: 12, stars: 50, round: 2, equity: 5 };
     const old = deserialize(JSON.stringify(v3), 0)!;
     expect([old.major, old.minor, old.stats.ships, old.stats.starsEarned]).toEqual([0, 11, 11, 50]);
-    expect([old.round, old.equity, old.stars]).toEqual([2, 5, 50]);
+    expect([old.round, old.stars]).toEqual([2, 50]);
+    // Equity not yet spent is banked at what a perk unit costs in the round the company is in; the rounds count as standard.
+    expect(old.cash).toBe(5 * MONEY.stage[2]);
+    expect(old.raises).toEqual(['standard', 'standard']);
+    expect(old.ownership).toBeCloseTo(0.64);
     expect(old.releaseStartedAt).toBe(-1);
     expect(starsAvailable(old)).toBe(0);
   });

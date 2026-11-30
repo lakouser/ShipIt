@@ -1,4 +1,4 @@
-import { AUTOMATION, BOSS_KINDS, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, EFFECTS, FORKS, FOUNDER, FOUNDER_TRAITS, FOUNDER_TREE, FUNDING, INDUSTRIES, INFRA, ISSUES, LANGUAGES, MARKET, PATTERNS, PERKS, PLAN, PLANS, PROJECTS, PULLS, PULLS_DEFS, RFCS, RIVALS, ROLE_IDS, SEGMENT_IDS, SERVICES, REP, SHIP, SKILLS, STACKS, STREAK, TEAM, TERMS, TESTS, TRAIT_IDS, WORKFLOWS, type ChallengeId, type EffectId, type ForkId, type FounderNodeId, type FounderTraitId, type IndustryId, type IssueKind, type LanguageId, type PatternId, type PlanId, type ProjectId, type PullId, type RfcId, type SegmentId, type ServiceId, type TermId, type WorkflowId } from './content';
+import { AUTOMATION, BOSS_KINDS, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, EFFECTS, FORKS, FOUNDER, FOUNDER_TRAITS, FOUNDER_TREE, FUNDING, INDUSTRIES, MONEY, INFRA, ISSUES, LANGUAGES, MARKET, PATTERNS, PERKS, PLAN, PLANS, PROJECTS, PULLS, PULLS_DEFS, RFCS, RIVALS, ROLE_IDS, SEGMENT_IDS, SERVICES, REP, SHIP, SKILLS, STACKS, STREAK, TEAM, TERMS, TESTS, TRAIT_IDS, WORKFLOWS, type ChallengeId, type EffectId, type ForkId, type FounderNodeId, type FounderTraitId, type FundingOfferId, type IndustryId, type IssueKind, type LanguageId, type PatternId, type PlanId, type ProjectId, type PullId, type RfcId, type SegmentId, type ServiceId, type TermId, type WorkflowId } from './content';
 import { mailDef } from './mail';
 import { MAN_PAGES } from './man';
 import { HISTORY } from './market';
@@ -45,7 +45,7 @@ import {
   type Ticket,
 } from './state';
 
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 9;
 export const SAVE_KEY = 'shipit.save';
 /** Prefix for exported save strings, so pasted text is recognisable. */
 export const EXPORT_PREFIX = 'SHIPIT:';
@@ -119,6 +119,19 @@ const MIGRATIONS: Record<number, (save: Raw) => Raw> = {
     const exits = f ? Math.max(0, Math.min(20, int(f.exits))) : 0;
     const rep = exits > 0 ? Math.round((FOUNDER.exitMul ** exits - 1) / REP.outputPer) : 0;
     return { ...save, v: 8, founder: f ? { ...f, rep, repSpent: 0 } : save.founder };
+  },
+  // v8 → v9: money. Equity becomes cash: the company perks already bought stay bought, and equity not yet spent is
+  // banked at what a perk unit costs at the round the company is in, on top of the public company's cash. Rounds
+  // already raised count as standard term sheets (x3 each, as before), each selling a fifth of the company. The team
+  // starts paid up.
+  8: (save) => {
+    const round = Math.max(0, Math.min(FUNDING.maxRounds, int(save.round)));
+    const unspent = Math.max(0, int(save.equity) - int(save.equitySpent));
+    const corp = isObj(save.corp) ? save.corp : null;
+    const cash = Math.max(0, num(corp?.cash)) + unspent * MONEY.stage[round] + (round === 0 && !corp?.ipoAt ? MONEY.startCash : 0);
+    const { equity: _equity, equitySpent: _spent, ...rest } = save;
+    const standard = FUNDING.offers.find((o) => o.id === 'standard')!;
+    return { ...rest, v: 9, cash, ownership: (1 - standard.share) ** round, raises: Array<FundingOfferId>(round).fill('standard'), payroll: { accrued: 0, arrears: 0 } };
   },
 };
 
@@ -310,7 +323,6 @@ function corp(x: unknown): CorpState {
     // Saves from before it was kept apart: a price rise this quarter is taken out of what was earned so far.
     baseRevenue: typeof x.baseRevenue === 'number' && Number.isFinite(x.baseRevenue) ? Math.max(0, x.baseRevenue) : Math.max(0, num(x.revenue)) / (x.plan === 'pricing' ? PLAN.pricingRevenue : 1),
     guidance: Math.max(0, num(x.guidance)),
-    cash: Math.max(0, num(x.cash)),
     stock: Math.max(1, num(x.stock, 100)),
     beats: Math.max(0, int(x.beats)),
     streak: Math.max(0, int(x.streak)),
@@ -429,6 +441,11 @@ function founder(x: unknown): FounderState {
   };
 }
 
+function payroll(x: unknown): GameState['payroll'] {
+  if (!isObj(x)) return { accrued: 0, arrears: 0 };
+  return { accrued: Math.max(0, num(x.accrued)), arrears: Math.max(0, num(x.arrears)) };
+}
+
 const ISSUE_KINDS: readonly IssueKind[] = ['bug', 'feature', 'support'];
 
 function issues(x: unknown): IssueState {
@@ -495,7 +512,9 @@ function forks(x: unknown): Record<string, ForkId[]> {
 
 function developer(x: unknown): Developer | null {
   if (!isObj(x) || typeof x.name !== 'string') return null;
-  return { id: int(x.id), name: x.name.slice(0, 16), trait: oneOf(x.trait, TRAIT_IDS, 'generalist'), role: oneOf(x.role, ROLE_IDS, 'features'), face: Math.max(0, int(x.face)), xp: Math.max(0, num(x.xp)) };
+  const d: Developer = { id: int(x.id), name: x.name.slice(0, 16), trait: oneOf(x.trait, TRAIT_IDS, 'generalist'), role: oneOf(x.role, ROLE_IDS, 'features'), face: Math.max(0, int(x.face)), xp: Math.max(0, num(x.xp)) };
+  if (x.cofounder === true) d.cofounder = true;
+  return d;
 }
 
 function mailItem(x: unknown): MailItem | null {
@@ -629,8 +648,10 @@ export function deserialize(text: string, now: number): GameState | null {
     nextBossAt: num(raw.nextBossAt),
     bossKinds: uniqueStrings(raw.bossKinds, (k) => (BOSS_KINDS as string[]).includes(k)),
     round: Math.max(0, Math.min(FUNDING.maxRounds, int(raw.round))),
-    equity: Math.max(0, int(raw.equity)),
-    equitySpent: Math.max(0, int(raw.equitySpent)),
+    raises: Array.isArray(raw.raises) ? raw.raises.slice(0, FUNDING.maxRounds).map((id) => oneOf(id, FUNDING.offers.map((o) => o.id), 'standard')) : [],
+    cash: Math.max(0, num(raw.cash)),
+    ownership: Math.max(0.01, Math.min(1, num(raw.ownership, 1))),
+    payroll: payroll(raw.payroll),
     company: counts(raw.company, (id) => COMPANY_PERKS.some((p) => p.id === id)),
     mail: Array.isArray(raw.mail) ? raw.mail.map(mailItem).filter((m): m is MailItem => m !== null) : [],
     nextMailAt: num(raw.nextMailAt),

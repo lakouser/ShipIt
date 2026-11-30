@@ -52,7 +52,7 @@ export function applyDev(s: GameState, action: DevAction, now: number, rng: Rng,
       if (s.corp.ipoAt) s.corp.elapsed = Math.max(s.corp.elapsed, quarterSeconds(s) - 0.001);
       return null;
     case 'cash':
-      s.corp.cash = Math.max(1e6, s.corp.cash * 10);
+      s.cash = Math.max(1e6, s.cash * 10);
       return null;
     case 'debt':
       addDebt(s, 30);
@@ -74,7 +74,7 @@ export function applyDev(s: GameState, action: DevAction, now: number, rng: Rng,
       // After the IPO: every rival but the last is bought, and there is cash for the last.
       if (s.corp.ipoAt) {
         for (const r of RIVALS.slice(0, -1)) if (!s.market.acquired.includes(r.id)) s.market.acquired.push(r.id);
-        s.corp.cash = Math.max(s.corp.cash, 1e30);
+        s.cash = Math.max(s.cash, 1e30);
         s.corp.hearingRetryAt = 0;
       }
       return null;

@@ -84,7 +84,7 @@ describe('churn', () => {
     t.game.creditTimeAway(10 * 3600); // a night away: a quarter drifted
     expect(churnShare(t.state)).toBeCloseTo(MARKET.awayMaxChurn);
     const rival = RIVALS[0]!;
-    t.state.corp.cash = 1e30;
+    t.state.cash = 1e30;
     const before = usersNow(t.state);
     const result = acquire(t.state, rival.id, t.now);
     expect(result).not.toBeNull();
@@ -101,7 +101,7 @@ describe('churn', () => {
 describe('the quarter', () => {
   it('a plan is never free: right after the cash went on a rival it costs a share of a quarter\'s revenue', () => {
     const t = testGame(publicCompany);
-    t.state.corp.cash = 0;
+    t.state.cash = 0;
     expect(planCost(t.state, 'buyback')).toBeCloseTo(quarterRunRate(t.state) * PLAN.buybackCash);
     expect(t.game.pickPlan('buyback')).toBe(false);
     expect(t.state.corp.stock).toBe(100);
@@ -176,7 +176,7 @@ describe('exploits closed in v0.8.1', () => {
       s.corp.ipoAt = 1_000_000;
       s.corp.quarter = 1;
       s.market.acquired = RIVALS.slice(0, -1).map((r) => r.id);
-      s.corp.cash = 1e40;
+      s.cash = 1e40;
       s.owned = { duck: 50 };
     }, () => 0);
     const rewards: number[] = [];

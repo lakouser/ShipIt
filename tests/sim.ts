@@ -1,7 +1,8 @@
 import { AUTOMATION, COMPANY_PERKS, FUNDING, ISSUES, PERKS, RULES, SERVICES, SKILLS, UPGRADES, type EffectId, type LanguageId, type Mods, type ProjectId, type RoleId, type SegmentId, type ServiceId } from '../src/core/content';
 import { acquirePrice, canAcquire, quarterProjection, rivalsLeft } from '../src/core/corp';
 import { refactorCost } from '../src/core/debt';
-import { canRaise, companyPerkStatus } from '../src/core/funding';
+import { canRaise, companyPerkCost, companyPerkStatus } from '../src/core/funding';
+import { payrollPerMinute, salary } from '../src/core/payroll';
 import { boardParts, draftDirty, infraSlots } from '../src/core/infra';
 import { challengeOpen, challengeReady, challengesUnlocked, skillStatus, xpAvailable } from '../src/core/major';
 import { mailDef, type MailOption } from '../src/core/mail';
@@ -18,10 +19,13 @@ import { difficultyOf, requiredTapRate } from '../src/core/sprints';
 import { findStack, stackUnlocked } from '../src/core/stacks';
 import { newGame, type Developer, type GameState } from '../src/core/state';
 import { devLevel, hireCost, teamFull } from '../src/core/team';
+
+/** Minutes of payroll the bot keeps in the bank before hiring or buying a company perk. */
+const PAYROLL_CUSHION_MIN = 3;
 import { reserveLines } from '../src/core/workflows';
 import { masteryLevel } from '../src/core/mastery';
 import { challengeLevel } from '../src/core/mods';
-import { BUILD, CHALLENGE, FOUNDER_TREE, MASTERY, STACKS, TEAM, type FounderTraitId, type IndustryId, type TermId } from '../src/core/content';
+import { BUILD, CHALLENGE, FOUNDER_TREE, MASTERY, STACKS, type FounderTraitId, type FundingOfferId, type IndustryId, type TermId } from '../src/core/content';
 import { canFound, founderUnlocked, heatOf, industriesOpen, maxHeat, nodeCost, nodeStatus, termsOpen, traitsPerFounding } from '../src/core/founder';
 
 /** The simulator always plays by the real build times, whatever a unit test in the same file switched them to. */
@@ -59,6 +63,8 @@ export interface SimOptions {
   segment?: SegmentId;
   /** Stop early once this holds (checked once a simulated minute). */
   until?: (s: GameState) => boolean;
+  /** The term sheet every round is raised on (standard by default). */
+  funding?: FundingOfferId;
   /**
    * After the true ending, sell up and found the next company (engaged bots only): the bot buys the founder tree's
    * cheapest node whenever it can, and founds each company under term sheets worth FOUNDER_HEAT_STEP more heat than the
@@ -188,7 +194,7 @@ function optionScore(o: MailOption): number {
     if (e.kind === 'bonus') score += 3;
     else if (e.kind === 'script') score += 2;
     else if (e.kind === 'lines' || e.kind === 'effect') score += 1;
-    else if (e.kind === 'pay') score -= 1;
+    else if (e.kind === 'pay' || e.kind === 'money') score -= 1;
     else if (e.kind === 'debt') score -= e.amount / 5;
   }
   return score;
@@ -200,7 +206,7 @@ function optionScore(o: MailOption): number {
  * ships when the payoff is worth it and spends stars on the cheapest perk. With `engaged`, it
  * also plays every other system.
  */
-export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gain', fraction: 0.75 }, resets = true, engaged = false, projects = ENGAGED_PROJECTS, stacks = ENGAGED_STACKS, testBudget = 0.1, segment = 'dev', until, found = false }: SimOptions): SimReport {
+export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gain', fraction: 0.75 }, resets = true, engaged = false, projects = ENGAGED_PROJECTS, stacks = ENGAGED_STACKS, testBudget = 0.1, segment = 'dev', until, found = false, funding = 'standard' }: SimOptions): SimReport {
   Object.assign(BUILD, REAL_BUILD);
   let now = 0;
   const rng = seededRng(seed);
@@ -346,9 +352,11 @@ export function simulate({ minutes, tapsPerSecond, seed = 7, ship = { kind: 'gai
     }
     for (const p of [...PERKS].sort((a, b) => a.baseCost - b.baseCost)) if (perkStatus(s, p) === 'affordable') game.buyPerk(p.id);
     if (resets) {
-      for (const p of COMPANY_PERKS) if (companyPerkStatus(s, p) === 'affordable') game.buyCompanyPerk(p.id);
+      // Company perks with cash, keeping a few minutes of payroll in the bank.
+      for (const p of COMPANY_PERKS)
+        if (companyPerkStatus(s, p) === 'affordable' && s.cash - companyPerkCost(s, p, s.company[p.id] ?? 0) >= PAYROLL_CUSHION_MIN * payrollPerMinute(s)) game.buyCompanyPerk(p.id);
       for (const k of [...SKILLS].sort((a, b) => a.baseCost - b.baseCost)) if (skillStatus(s, k) === 'affordable') game.buySkill(k.id);
-      if (canRaise(s)) game.raise(nextStack());
+      if (canRaise(s)) game.raise(nextStack(), funding);
       if (xpAvailable(s) >= Math.max(1, Math.ceil(s.xp * 0.5)) && !s.challenge) game.cutMajor(nextStack());
       // After the IPO: buy the cheapest rival the cash covers.
       const cheapest = rivalsLeft(s).sort((a, b) => acquirePrice(s, a, now) - acquirePrice(s, b, now))[0];
@@ -420,13 +428,9 @@ function playEngaged(game: Game, now: number, botRng: () => number, testBudget: 
     const options = forkOptions(s, u.id);
     if (options) game.chooseFork(u.id, (options.find((f) => f.id !== 'major') ?? options[0]).id);
   }
-  // The team: hire whoever applies while there's room, and put them where their trait counts. Packages are bought the
-  // moment they are affordable, so a hire needs a reserve: the smallest setting that covers it, only while saving.
-  const saving = !!s.applicant && !teamFull(s);
-  const hireSeconds = TEAM.hireSeconds * (1 + TEAM.hireStep * s.team.length);
-  const reserve = saving ? (AUTOMATION.reserveOptions.find((x) => x >= hireSeconds) ?? AUTOMATION.reserveOptions[AUTOMATION.reserveOptions.length - 1]) : 0;
-  if (s.reserveS !== reserve) game.setReserve(reserve);
-  if (saving && s.lines.gte(hireCost(s, now))) game.hire();
+  // The team: hire whoever applies while there's room and the bank covers the signing bonus and a few minutes of the
+  // bigger payroll, and put them where their trait counts.
+  if (s.applicant && !teamFull(s) && s.cash >= hireCost(s) + PAYROLL_CUSHION_MIN * (payrollPerMinute(s) + salary(s, s.applicant))) game.hire();
   // After the IPO: a plan for the quarter, a minute in. Raise prices if the quarter is short of guidance, otherwise buy growth.
   if (canPlan(s) && s.corp.elapsed > 60) game.pickPlan(quarterProjection(s) < s.corp.guidance ? 'pricing' : 'marketing');
   for (const d of s.team) if (d.role !== ROLE_FOR[d.trait]) game.assign(d.id, ROLE_FOR[d.trait]);

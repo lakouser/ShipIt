@@ -66,7 +66,7 @@ export function unlockPath(tab: UnlockTab): string {
 
 /** The funding round shows once it has started, or once a quarter of the stars for the first round are in. */
 export const fundingVisible = (s: GameState): boolean =>
-  s.round > 0 || s.equity > 0 || (s.round < FUNDING.maxRounds && s.stars >= starsForNextRound(s) * 0.25);
+  s.round > 0 || (s.round < FUNDING.maxRounds && s.stars >= starsForNextRound(s) * 0.25);
 
 /** hidden: not discovered yet; locked: shown dashed, with what it needs; open: usable. */
 export type TabState = 'hidden' | 'locked' | 'open';

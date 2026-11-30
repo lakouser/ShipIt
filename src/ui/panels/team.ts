@@ -1,10 +1,10 @@
-import { DEV_LEVELS, ROLE_IDS, ROLES, TEAM, TRAITS, type RoleId } from '../../core/content';
+import { DEV_LEVELS, PAYROLL, ROLE_IDS, ROLES, TEAM, TRAITS, type RoleId } from '../../core/content';
 import { teamSlots, traitMultiplier } from '../../core/economy';
 import type { Game } from '../../core/game';
-import { fmt, fmtDuration } from '../../core/num';
-import type { Developer } from '../../core/state';
+import { fmtDuration, fmtMoney } from '../../core/num';
+import { payrollPerMinute, revenuePerMinute, runwayMinutes, salary, unpaid } from '../../core/payroll';
+import type { Developer, GameState } from '../../core/state';
 import { devLevel, devTitle, hireCost, promotionProgress, teamFull } from '../../core/team';
-import { autoInstalling } from '../../core/workflows';
 import { esc, setText } from '../dom';
 import { hl, tint } from '../hl';
 
@@ -41,7 +41,7 @@ function roleEffect(d: Developer, role: RoleId = d.role): string {
 }
 
 /** A teammate: what they do, and a dropdown for their role (letting them go is in it too, with a confirm). */
-function devRow(d: Developer, letGoArmed: boolean): string {
+function devRow(s: GameState, d: Developer, letGoArmed: boolean): string {
   const trait = TRAITS[d.trait];
   if (letGoArmed)
     return `<div class="mem arm">
@@ -49,7 +49,7 @@ function devRow(d: Developer, letGoArmed: boolean): string {
       <div class="memb"><button class="act danger" data-letgo="${d.id}">let go</button><button class="act" data-keep>keep</button></div>
     </div>`;
   return `<div class="mem">
-    <div><span class="nm">${esc(d.name)}</span> · ${devTitle(d)} · ${trait.label.toLowerCase()}<small>${hl(roleEffect(d))}</small><small class="cm" data-dev-grow="${d.id}"></small></div>
+    <div><span class="nm">${esc(d.name)}</span> · ${devTitle(d)} · ${trait.label.toLowerCase()}<small>${hl(roleEffect(d))}</small><small class="cm">${d.cofounder ? 'co-founder: works for equity' : `${fmtMoney(salary(s, d))} a minute`} · <span data-dev-grow="${d.id}"></span></small></div>
     <label class="sel"><span class="vh">Role for ${esc(d.name)}</span><select data-role-of="${d.id}">
       ${ROLE_IDS.map((r) => `<option value="${r}"${d.role === r ? ' selected' : ''}>${ROLES[r].label}</option>`).join('')}
       <option value="letgo">let go…</option>
@@ -70,34 +70,41 @@ export function renderTeam(game: Game, letGoArmed: number | null): string {
       <small>${hl(trait.blurb)}</small>
       <div class="memb"><button class="go hire" data-hire><span>hire</span><b data-hire-cost></b></button><button class="act" data-pass>pass</button></div>
       <small class="dim" data-hire-note></small>
-      <button class="lnk" data-goto="auto" data-hire-reserve hidden>set a reserve in ship/auto ▸</button>
     </article>`;
   } else html += '<div class="ck dim" data-next-applicant></div>';
   if (s.team.length === 0) html += '<div class="ck dim">nobody yet. hire the first applicant, then give them a role.</div>';
-  for (const d of s.team) html += devRow(d, letGoArmed === d.id);
+  if (s.team.length) html += `<div class="mkt pay"><span class="k">payroll</span><span data-payroll></span><span class="k">runway</span><span data-runway></span></div><small class="bad" data-unpaid hidden></small>`;
+  for (const d of s.team) html += devRow(s, d, letGoArmed === d.id);
   return html;
 }
 
 /** What the `?` in team explains. */
 export const teamHelp = (): string =>
-  `<ul class="ach roles2">${ROLE_IDS.map((r) => `<li><span class="h h-name">${ROLES[r].label}</span> <small>· ${hl(ROLES[r].summary)} per new hire</small></li>`).join('')}</ul><p>${hl(`the team stays through every release, round and major version. traits multiply what a developer does in their role, and so does seniority: everyone starts ${DEV_LEVELS[0]} and is promoted after ${TEAM.levelMinutes.join(', ')} minutes on the team (time away counts at ${Math.round(TEAM.awayRate * 100)}%), each promotion adding ${Math.round(TEAM.levelBonus * 100)}% to their work. hires cost lines: if a workflow installs your packages, keep a reserve in ship/auto.`)}</p>`;
+  `<ul class="ach roles2">${ROLE_IDS.map((r) => `<li><span class="h h-name">${ROLES[r].label}</span> <small>· ${hl(ROLES[r].summary)} per new hire</small></li>`).join('')}</ul><p>${hl(`the team stays through every release, round and major version. traits multiply what a developer does in their role, and so does seniority: everyone starts ${DEV_LEVELS[0]} and is promoted after ${TEAM.levelMinutes.join(', ')} minutes on the team (time away counts at ${Math.round(TEAM.awayRate * 100)}%), each promotion adding ${Math.round(TEAM.levelBonus * 100)}% to their work. hiring costs a signing bonus in cash, and everyone draws a salary for every minute you play, set by their level and the company's round (each promotion adds ${Math.round(PAYROLL.levelStep * 100)}% to it). salaries build up and are paid on release day: every ship and major version. time away pays nobody. if a payday can't be covered the rest is owed as back pay, paid as soon as cash comes in, and until then the team works at ${Math.round(PAYROLL.unpaidStrength * 100)}%.`)}</p>`;
 
 export function refreshTeam(game: Game, root: HTMLElement): void {
   const s = game.state;
   const now = game.now();
   const hire = root.querySelector<HTMLButtonElement>('[data-hire]');
   if (hire) {
-    const cost = hireCost(s, now);
+    const cost = hireCost(s);
     const full = teamFull(s);
-    const ok = !full && s.lines.gte(cost);
+    const ok = !full && s.cash >= cost;
     hire.disabled = !ok;
     hire.classList.toggle('ok', ok);
-    setText(hire.querySelector('[data-hire-cost]'), fmt(cost));
-    // Lines are spent as they come once a workflow installs packages: say so, and point at the reserve.
-    const starved = !full && !ok && autoInstalling(s) && s.reserveS === 0;
-    setText(root.querySelector('[data-hire-note]'), full ? 'every seat is taken: let someone go first' : starved ? 'the installers spend lines as they come, so the bank never fills.' : '');
-    const link = root.querySelector<HTMLElement>('[data-hire-reserve]');
-    if (link) link.hidden = !starved;
+    setText(hire.querySelector('[data-hire-cost]'), fmtMoney(cost));
+    const pay = s.applicant ? salary(s, s.applicant) : 0;
+    setText(root.querySelector('[data-hire-note]'), full ? 'every seat is taken: let someone go first' : `then ${fmtMoney(pay)} a minute in salary · ${fmtMoney(s.cash)} in the bank`);
+  }
+  const perMinute = payrollPerMinute(s);
+  const income = revenuePerMinute(s);
+  setText(root.querySelector('[data-payroll]'), `${fmtMoney(perMinute)}/min · revenue ${fmtMoney(income)}/min`);
+  const runway = runwayMinutes(s);
+  setText(root.querySelector('[data-runway]'), runway === Infinity ? 'revenue covers it' : `${fmtDuration(runway * 60)} of play`);
+  const owed = root.querySelector<HTMLElement>('[data-unpaid]');
+  if (owed) {
+    owed.hidden = !unpaid(s);
+    setText(owed, unpaid(s) ? `${fmtMoney(s.payroll.arrears)} owed in back pay: the team works at half speed until it's paid` : '');
   }
   for (const d of s.team) {
     const el = root.querySelector(`[data-dev-grow="${d.id}"]`);

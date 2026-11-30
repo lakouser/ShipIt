@@ -25,6 +25,7 @@ import { corpMultiplier } from './corp';
 import { effectProduct, effectSum } from './effects';
 import { chartMultiplier } from './market';
 import { mods, stackOf } from './mods';
+import { payMorale } from './payroll';
 import { D, Decimal } from './num';
 import { perkEffect } from './perks';
 import type { Developer, GameState } from './state';
@@ -41,7 +42,7 @@ export const traitMultiplier = (d: Developer, role: RoleId): number =>
   (TRAITS[d.trait].roles?.[role] ?? TRAITS[d.trait].all) * (1 + TEAM.levelBonus * TEAM.levelMinutes.filter((m) => (d.xp ?? 0) >= m * 60).length);
 
 /** The team's combined strength in a role. */
-export const roleStrength = (s: GameState, role: RoleId): number => s.team.reduce((sum, d) => sum + (d.role === role ? traitMultiplier(d, role) : 0), 0);
+export const roleStrength = (s: GameState, role: RoleId): number => s.team.reduce((sum, d) => sum + (d.role === role ? traitMultiplier(d, role) : 0), 0) * payMorale(s);
 
 export const teamSlots = (s: GameState): number => Math.min(mods(s).teamCap, TEAM.baseSlots + companyLevel(s, 'headcount'));
 
@@ -75,8 +76,13 @@ export function kindForkBonus(s: GameState, kind: UpgradeKind): number {
 /** Late packages appear from a funding round on. */
 export const isUpgradeAvailable = (s: GameState, u: UpgradeDef): boolean => (u.minRound ?? 0) <= s.round;
 
-/** Each funding round raised multiplies all output. */
-export const roundMultiplier = (s: GameState): number => (FUNDING.outputPerRound * mods(s).roundMul) ** s.round;
+/** Each funding round raised multiplies all output by its term sheet's output (x3 for a standard round), times the rule changes on rounds. */
+export function roundMultiplier(s: GameState): number {
+  const per = mods(s).roundMul;
+  let m = 1;
+  for (let i = 0; i < s.round; i++) m *= ((FUNDING.offers.find((o) => o.id === s.raises[i]) ?? FUNDING.offers[1]).output) * per;
+  return m;
+}
 
 /** The language the editor writes: this run's stack. */
 export const language = (s: GameState): StackDef => stackOf(s);

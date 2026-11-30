@@ -1,9 +1,9 @@
-import { AUTOMATION, BUILD, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, FOUNDER_TRAITS, FUNDING, INDUSTRIES, MAJOR, PERKS, PLANS, REP, REPUTATION, ROADMAP, ROUNDS, RULE_ACTIONS, RULE_TRIGGERS, RULES, SEGMENTS, SHIP, STACKS, WORKFLOWS, type FounderTraitId, type IndustryId, type LanguageId, type PerkBranch, type PlanId, type ProjectDef, type ProjectId, type TermId } from '../../core/content';
+import { AUTOMATION, BUILD, CHALLENGE, CHALLENGES, COMPANY_PERKS, CORP, FOUNDER_TRAITS, FUNDING, INDUSTRIES, MAJOR, PERKS, PLANS, REP, REPUTATION, ROADMAP, ROUNDS, RULE_ACTIONS, RULE_TRIGGERS, RULES, SEGMENTS, SHIP, STACKS, WORKFLOWS, type FounderTraitId, type FundingOfferId, type IndustryId, type LanguageId, type PerkBranch, type PlanId, type ProjectDef, type ProjectId, type TermId } from '../../core/content';
 import { corpMultiplier, quarterLeft, quarterProjection, quarterSeconds, planCost, quarterRunRate } from '../../core/corp';
 import { coverage } from '../../core/coverage';
 import { companyLevel, projectOf, starBonus } from '../../core/economy';
 import { canFound, exitValue, findTerm, heatOf, industriesOpen, industryOf, termsOpen, traitsPerFounding } from '../../core/founder';
-import { canRaise, companyPerkCost, companyPerkStatus, equityAvailable, equityFor, roundName, starsForNextRound } from '../../core/funding';
+import { canRaise, companyPerkCost, companyPerkStatus, companyPerksOpen, findOffer, offerAmount, roundName, starsForNextRound, valuation } from '../../core/funding';
 import type { Game } from '../../core/game';
 import { findChallenge, majorsUnlocked, starsForNextXp, xpAvailable } from '../../core/major';
 import { criticOf, fitsRoadmap, reputationOf } from '../../core/market';
@@ -108,6 +108,7 @@ export function renderShip(game: Game, view: ShipView): string {
         <div class="chk"><span>checks</span><b data-ready></b></div>
         <div class="chk"><span>build</span><b data-build></b></div>
         ${s.unlocked.tests ? `<div class="chk"><span>tests</span><b data-cov></b></div>` : ''}
+        ${s.team.length ? `<div class="chk"><span>payday</span><b data-payday></b></div>` : ''}
         ${s.challenge ? `<div class="chk"><span>challenge/${findChallenge(s.challenge.id).branch}</span><b data-chal></b></div>` : ''}
         ${s.market.startedAt ? `<div class="rules" data-press></div>` : ''}
       </div>
@@ -145,6 +146,11 @@ export function refreshShip(game: Game, root: HTMLElement, view: ShipView): void
   setHtml(root.querySelector('[data-build]'), building > 0 ? `${tint('time', clock(building))} left <span class="cm">· takes ${buildSeconds(s)}s</span>` : `<span class="ok">✓</span> passed`);
   const press = root.querySelector('[data-press]');
   if (press) setHtml(press, hl(pressLine(s, projectOf(s))));
+  const pay = root.querySelector('[data-payday]');
+  if (pay) {
+    const due = s.payroll.accrued + s.payroll.arrears;
+    setHtml(pay, `${tint('star', fmtMoney(due))} on merge${due > s.cash ? ' <span class="bad">· the bank is short</span>' : ''}`);
+  }
   if (s.unlocked.tests) {
     const cov = coverage(s);
     setHtml(root.querySelector('[data-cov]'), cov > 0 ? `${tint('loc', `${Math.round(cov * 100)}% coverage`)} · ${tint('star', `+${cov.toFixed(2)}★`)} review` : `<span class="cm">no tests · set a budget in work/tests</span>`);
@@ -195,7 +201,7 @@ export function refreshShip(game: Game, root: HTMLElement, view: ShipView): void
 
 /** Changes when the release panel's layout (not just its numbers) needs rebuilding. */
 export const shipKey = (game: Game): string =>
-  `${nextProjects(game.state).length}|${game.state.round}|${game.state.release}|${game.state.major}|${!!game.state.challenge}|${game.state.project}|${game.state.unlocked.tests}|${!!game.state.market.startedAt}|${game.state.roadmap.focus}`;
+  `${nextProjects(game.state).length}|${game.state.team.length > 0}|${game.state.round}|${game.state.release}|${game.state.major}|${!!game.state.challenge}|${game.state.project}|${game.state.unlocked.tests}|${!!game.state.market.startedAt}|${game.state.roadmap.focus}`;
 
 /* ---------- dotfiles ---------- */
 
@@ -332,7 +338,7 @@ function planHtml(game: Game, picked: PlanId | null): string {
     <div class="cm">plan for q${c.quarter} · one a quarter, not taken back</div>
     <div class="pjs">${chips}</div>
     <small>${def ? hl(`${def.blurb.toLowerCase()} · ${def.rule}`) : 'pick one, or run the quarter without a plan'}</small>
-    ${def ? `<button class="act plango" data-plan-go${cost > c.cash ? ' disabled' : ''}>${cost > c.cash ? `needs ${fmtMoney(cost)} in cash` : `commit: ${esc(def.name)}${cost > 0 ? ` · ${fmtMoney(cost)}` : ''}`}</button>` : ''}
+    ${def ? `<button class="act plango" data-plan-go${cost > s.cash ? ' disabled' : ''}>${cost > s.cash ? `needs ${fmtMoney(cost)} in cash` : `commit: ${esc(def.name)}${cost > 0 ? ` · ${fmtMoney(cost)}` : ''}`}</button>` : ''}
   </div>`;
 }
 
@@ -417,25 +423,38 @@ function foundHtml(game: Game, view: FoundView): string {
     <button class="shipbtn${view.armed ? ' arm' : ready ? ' ready' : ''}" data-found${ready ? '' : ' disabled'}>${view.armed ? 'confirm: this company ends here. found the next one?' : what}</button></div>`;
 }
 
-export function renderRound(game: Game, stack: LanguageId | null = null, found: FoundView = newFoundView(), plan: PlanId | null = null): string {
+/** The term sheets on offer for the next round: a cheque for a share of the company, each with its own output. */
+function offerPicker(s: GameState, picked: FundingOfferId): string {
+  const chips = FUNDING.offers.map(
+    (o) => `<button class="pj" role="radio" data-offer="${o.id}" aria-checked="${o.id === picked}">${esc(o.name)} <small data-offer-amount="${o.id}">${fmtMoney(offerAmount(s, o.id))}</small></button>`,
+  );
+  const o = findOffer(picked);
+  return `<div class="proj" role="radiogroup" aria-label="Term sheet"><div class="cm">the term sheet</div><div class="pjs">${chips.join('')}</div>
+    <small>${hl(`sell ${Math.round(o.share * 100)}% of the company · x${o.output} output for good · you'd own ${Math.round(s.ownership * (1 - o.share) * 100)}% after`)}</small></div>`;
+}
+
+export function renderRound(game: Game, stack: LanguageId | null = null, found: FoundView = newFoundView(), plan: PlanId | null = null, offer: FundingOfferId = 'standard'): string {
   const s = game.state;
   const public_ = s.round >= FUNDING.maxRounds;
   let html = '';
   html += public_
     ? earnings(game, plan)
-    : `<div class="cmd"><span><span class="ps">$</span> cat ~/cap-table.md</span><span class="aside">${roundName(s.round).toLowerCase()}</span></div>
+    : `<div class="cmd"><span><span class="ps">$</span> cat ~/cap-table.md</span><span class="aside">${roundName(s.round).toLowerCase()} · you own ${Math.round(s.ownership * 100)}%</span></div>
     <div class="pr fund">
       <div class="prh">
         <h3>${roundName(s.round + 1)} round</h3>
         <div class="chk"><span>stars since the last round</span><b data-fund-text></b></div>
         ${cssBar('data-fund-bar', 'star')}
-        <div class="rules">${hl(`x${FUNDING.outputPerRound} output for good · equity · new packages · a rewrite in the stack you pick`)}</div>
+        <div class="chk"><span>valuation</span><b data-fund-value></b></div>
+        <div class="rules">${hl(`cash for a share of the company · more output for good · new packages · a rewrite in the stack you pick`)}</div>
       </div>
+      ${offerPicker(s, offer)}
       ${stackPicker(s, stack, 'the rewrite is in')}
       <button class="shipbtn" data-raise></button>
     </div>`;
-  if (s.round > 0 || s.equity > 0 || fundingVisible(s)) {
-    html += `<div class="grp"># company <span class="aside2"><b class="h h-star" data-equity>${equityAvailable(s)}</b> equity to spend</span></div>`;
+  if (s.round > 0 || fundingVisible(s)) {
+    html += `<div class="grp"># company <span class="aside2"><b class="h h-star" data-cash></b> in the bank</span></div>`;
+    if (!companyPerksOpen(s)) html += `<p class="caveat">${hl('# company perks open with the seed round, bought with cash.')}</p>`;
     for (const p of COMPANY_PERKS)
       html += `<div class="perk co" data-co="${p.id}">
         <div><span class="nm">${p.name}</span> <span class="lv"></span><small class="ps2">${hl(p.summary)}</small></div>
@@ -447,7 +466,7 @@ export function renderRound(game: Game, stack: LanguageId | null = null, found: 
   return html + foundHtml(game, found);
 }
 
-export const roundKey = (game: Game): string => `${game.state.round}|${fundingVisible(game.state)}|${game.state.corp.quarter}|${game.state.corp.reports.length}|${game.state.corp.monopolyAt > 0}|${game.state.corp.plan}`;
+export const roundKey = (game: Game): string => `${game.state.round}|${fundingVisible(game.state)}|${game.state.corp.quarter}|${game.state.corp.reports.length}|${game.state.corp.monopolyAt > 0}|${game.state.corp.plan}|${game.state.ownership}`;
 
 export const roundHelp = (game: Game): string =>
   game.state.round >= FUNDING.maxRounds
@@ -455,15 +474,17 @@ export const roundHelp = (game: Game): string =>
         `every ${fmt(Math.round((quarterSeconds(game.state) / 60) * 10) / 10)} minutes of play is a quarter (time away doesn't run the clock, but its revenue still comes in). each user brings in $${CORP.revenuePerUser} a quarter. the board's guidance is the last quarter's revenue (or the run rate, if higher) plus ${Math.round((CORP.growth - 1) * 100)}%, and ${Math.round(CORP.streakStep * 100)}% more for every beat in a row; while users are still multiplying it expects ${Math.round(CORP.trendWeight * 100)}% of last quarter's growth to carry on instead (up to ${CORP.trendCap} times the run rate). once a quarter you can pick a plan: raise prices to make the number, pay for marketing, or buy back shares. a beat raises the stock and adds ${Math.round(CORP.beatBonus * 100)}% to all output for good; a miss only costs the stock. cash buys rivals in co/market, cheaper when the stock is high.`,
       )
     : hl(
-        `a round resets stars, dotfiles, releases and packages. you keep the team, achievements, TODO bonuses and scripts, and get x${FUNDING.outputPerRound} output for good, equity for company perks, new packages, and a rewrite in the stack you pick: each has its own rules, for the whole run. rounds go seed, series a, b, c, then the ipo.`,
+        `a round resets stars, dotfiles, releases and packages. you keep the team, cash, achievements, TODO bonuses and scripts. investors value the company at ${FUNDING.valuationQuarters} quarters of its revenue (users × $${CORP.revenuePerUser} a quarter), and each round you pick a term sheet: ${FUNDING.offers.map((o) => `${o.name} sells ${Math.round(o.share * 100)}% for x${o.output} output`).join(', ')}. the cheque goes in the bank, for company perks, hires and payroll; the share you keep pays when you sell the company. you also get new packages and a rewrite in the stack you pick: each has its own rules, for the whole run. rounds go seed, series a, b, c, then the ipo.`,
       );
 
-export function refreshRound(game: Game, root: HTMLElement, armed: boolean, stack: LanguageId | null = null): void {
+export function refreshRound(game: Game, root: HTMLElement, armed: boolean, stack: LanguageId | null = null, offer: FundingOfferId = 'standard'): void {
   const s = game.state;
   if (s.round >= FUNDING.maxRounds) return refreshEarnings(game, root);
   const needed = starsForNextRound(s);
   setHtml(root.querySelector('[data-fund-text]'), `${tint('star', fmt(s.stars))} / ${tint('star', fmt(needed))}`);
   setBar(root.querySelector('[data-fund-bar]'), s.stars / needed);
+  setHtml(root.querySelector('[data-fund-value]'), tint('star', fmtMoney(valuation(s))));
+  for (const o of FUNDING.offers) setText(root.querySelector(`[data-offer-amount="${o.id}"]`), fmtMoney(offerAmount(s, o.id)));
   const raise = root.querySelector<HTMLButtonElement>('[data-raise]');
   if (raise) {
     const ready = canRaise(s);
@@ -475,7 +496,7 @@ export function refreshRound(game: Game, root: HTMLElement, armed: boolean, stac
       ready
         ? armed
           ? `confirm: reset stars, dotfiles and releases for ${stackName(pickedStack(s, stack))}?`
-          : `raise the ${roundName(s.round + 1)} round → +${equityFor(s.stars)} equity`
+          : `raise the ${roundName(s.round + 1)} round: ${fmtMoney(offerAmount(s, offer))} for ${Math.round(findOffer(offer).share * 100)}%`
         : `needs ${fmt(needed - s.stars)} more stars`,
     );
   }
@@ -493,20 +514,21 @@ function refreshEarnings(game: Game, root: HTMLElement): void {
   setBar(root.querySelector('[data-q-bar]'), c.guidance > 0 ? c.revenue / c.guidance : 0);
   setHtml(root.querySelector('[data-q-pace]'), `${fmtMoney(pace)} ${off >= 0 ? `<span class="ok">beat by ${off}%</span>` : `<span class="bad">miss by ${-off}%</span>`}`);
   setHtml(root.querySelector('[data-q-rate]'), `${fmtMoney(quarterRunRate(s))} a quarter <span class="cm">· ${fmt(s.market.users)} users × $${CORP.revenuePerUser}</span>`);
-  setHtml(root.querySelector('[data-q-cash]'), `${tint('star', fmtMoney(c.cash))} <span class="cm">· buys rivals in co/market</span>`);
+  setHtml(root.querySelector('[data-q-cash]'), `${tint('star', fmtMoney(s.cash))} <span class="cm">· buys rivals in co/market</span>`);
   setHtml(root.querySelector('[data-q-beats]'), `${fmt(c.beats)} · ${c.streak} in a row · output x${fmtMul(corpMultiplier(s))} <span class="cm">with acquisitions</span>`);
   refreshCompany(game, root);
 }
 
 function refreshCompany(game: Game, root: HTMLElement): void {
   const s = game.state;
-  setText(root.querySelector('[data-equity]'), String(equityAvailable(s)));
+  setText(root.querySelector('[data-cash]'), fmtMoney(s.cash));
   for (const p of COMPANY_PERKS) {
     const row = root.querySelector<HTMLElement>(`[data-co="${p.id}"]`);
     if (!row) continue;
     const level = companyLevel(s, p.id);
     const status = companyPerkStatus(s, p);
+    const cost = companyPerkCost(s, p, level);
     setText(row.querySelector('.lv'), `${level}/${p.maxLevel}`);
-    starButton(row.querySelector<HTMLButtonElement>('button')!, status, equityAvailable(s), companyPerkCost(p, level), `lvl ${level + 1}`, `${companyPerkCost(p, level)}◆`);
+    starButton(row.querySelector<HTMLButtonElement>('button')!, status === 'locked' ? 'expensive' : status, status === 'locked' ? 0 : s.cash, cost, `lvl ${level + 1}`, status === 'locked' ? 'seed' : fmtMoney(cost));
   }
 }

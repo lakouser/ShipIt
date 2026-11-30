@@ -1,7 +1,8 @@
-import { ASSUMED_TAPS_PER_SECOND, DEV_LEVELS, DEV_NAMES, ROLE_IDS, TEAM, TRAIT_IDS, type RoleId } from './content';
-import { teamSlots, typicalOutput } from './economy';
+import { DEV_LEVELS, DEV_NAMES, ROLE_IDS, TEAM, TRAIT_IDS, type RoleId } from './content';
+import { teamSlots } from './economy';
+import { spend } from './money';
+import { signingBonus } from './payroll';
 import { hireTenure } from './founder';
-import { Decimal } from './num';
 import type { Rng } from './rng';
 import type { Developer, GameState } from './state';
 
@@ -21,21 +22,16 @@ export function updateApplicant(s: GameState, now: number, rng: Rng): Developer 
   return s.applicant;
 }
 
-/** Seconds of typical output (at least TEAM.minHire), more for each developer already hired. */
-export function hireCost(s: GameState, now: number): Decimal {
-  return Decimal.max(TEAM.minHire, typicalOutput(s, now, TEAM.hireSeconds, ASSUMED_TAPS_PER_SECOND))
-    .mul(1 + TEAM.hireStep * s.team.length)
-    .ceil();
-}
+/** What hiring the applicant costs, in cash: their signing bonus (0 with nobody applying). */
+export const hireCost = (s: GameState): number => (s.applicant ? signingBonus(s, s.applicant) : 0);
 
 export const teamFull = (s: GameState): boolean => s.team.length >= teamSlots(s);
 
-export function hire(s: GameState, now: number): { dev: Developer; cost: Decimal } | null {
+export function hire(s: GameState, now: number): { dev: Developer; cost: number } | null {
   const dev = s.applicant;
   if (!dev || teamFull(s)) return null;
-  const cost = hireCost(s, now);
-  if (s.lines.lt(cost)) return null;
-  s.lines = s.lines.sub(cost);
+  const cost = hireCost(s);
+  if (!spend(s, cost)) return null;
   s.team.push(dev);
   s.applicant = null;
   s.nextApplicantAt = now + TEAM.applicantGapS * 1000;

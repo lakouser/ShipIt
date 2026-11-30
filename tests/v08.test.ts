@@ -189,12 +189,12 @@ describe('plans for the quarter', () => {
     const t = testGame(publicCompany);
     // The company's books open with the game (the IPO is recorded on load), so the cash goes in after: ten quarters' worth.
     const cash = 10 * quarterRunRate(t.state);
-    t.state.corp.cash = cash;
+    t.state.cash = cash;
     expect(planCost(t.state, 'marketing')).toBeCloseTo(cash * PLAN.marketingCash);
     const rival = RIVALS[RIVALS.length - 1];
     const price = acquirePrice(t.state, rival, t.now);
     expect(t.game.pickPlan('buyback')).toBe(true);
-    expect(t.state.corp.cash).toBeCloseTo(cash * (1 - PLAN.buybackCash));
+    expect(t.state.cash).toBeCloseTo(cash * (1 - PLAN.buybackCash));
     expect(t.state.corp.stock).toBeCloseTo(100 * PLAN.buybackStock);
     expect(acquirePrice(t.state, rival, t.now)).toBeCloseTo(price / PLAN.buybackStock);
     expect(t.state.stats.plans).toBe(1);

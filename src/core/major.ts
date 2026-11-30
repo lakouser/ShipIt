@@ -50,7 +50,7 @@ export interface MajorResult {
 
 /**
  * Bank every star (and the release in progress) for XP, then start v{major+1}.0 in `stack` (the current one if not given
- * or not open). Stars, dotfiles (unless muscle memory), releases, lines and packages reset; funding, equity, XP, skills,
+ * or not open). Stars, dotfiles (unless muscle memory), releases, lines and packages reset; funding, cash, XP, skills,
  * achievements, workflows, challenge rewards, the team and users stay.
  */
 export function cutMajor(s: GameState, now: number, rng: Rng, stack?: LanguageId): MajorResult | null {

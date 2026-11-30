@@ -3,14 +3,16 @@ import { addDebt } from './debt';
 import { addLines, typicalOutput } from './economy';
 import { applyEffect, grantScript } from './effects';
 import { masteryTotal } from './mastery';
-import { Decimal, fmt } from './num';
+import { stageScale } from './money';
+import { Decimal, fmt, fmtMoney } from './num';
 import type { Rng } from './rng';
 import type { GameState, MailItem } from './state';
 
-/** What answering a mail does. Lines and pay are seconds of typical output. */
+/** What answering a mail does. Lines and pay are seconds of typical output; money is units of the company's dollar scale (MONEY.stage). */
 export type MailEffect =
   | { kind: 'lines'; seconds: number }
   | { kind: 'pay'; seconds: number }
+  | { kind: 'money'; units: number }
   | { kind: 'debt'; amount: number }
   | { kind: 'script'; script: EffectId }
   | { kind: 'bonus'; which: 'tap' | 'auto'; amount: number }
@@ -259,7 +261,7 @@ export const STORY_MAIL: readonly MailDef[] = [
     subject: 'time for a v1.0',
     body: [
       'We are big enough that "0.x" makes customers nervous. Ship/major can cut a real major version now.',
-      'It banks every star for xp, and xp makes every star after it worth more. Funding and equity stay. It is the reset that never runs out, and each one is a rewrite in whatever stack you like.',
+      'It banks every star for xp, and xp makes every star after it worth more. Funding and cash stay. It is the reset that never runs out, and each one is a rewrite in whatever stack you like.',
     ],
     when: (s) => s.round >= 3,
   },
@@ -464,7 +466,7 @@ export const CHOICE_MAIL: readonly MailDef[] = [
       {
         label: 'sponsor them',
         effects: [
-          { kind: 'pay', seconds: 45 },
+          { kind: 'money', units: 0.1 },
           { kind: 'bonus', which: 'auto', amount: 0.03 },
         ],
       },
@@ -658,6 +660,8 @@ function describeEffect(s: GameState, e: MailEffect, now: number): string {
       return `+${fmt(mailReward(s, now, e.seconds))} lines`;
     case 'pay':
       return `-${fmt(mailCost(s, now, e.seconds))} lines`;
+    case 'money':
+      return `-${fmtMoney(Math.min(s.cash, e.units * stageScale(s)))}`;
     case 'debt':
       return `${e.amount > 0 ? '+' : ''}${e.amount} tech debt`;
     case 'script':
@@ -679,6 +683,10 @@ function applyMailEffect(s: GameState, e: MailEffect, now: number): void {
       return addLines(s, mailReward(s, now, e.seconds));
     case 'pay':
       s.lines = s.lines.sub(mailCost(s, now, e.seconds));
+      return;
+    case 'money':
+      // What the bank can spare: never below zero.
+      s.cash -= Math.min(s.cash, e.units * stageScale(s));
       return;
     case 'debt':
       return addDebt(s, e.amount);

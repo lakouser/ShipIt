@@ -102,16 +102,19 @@ export interface ExitValue {
   heat: number;
   /** The first company sold in its industry pays REP.firstIndustry times as much. */
   first: boolean;
+  /** The founder's share of the company: the sale pays REP.ownershipBase + it. */
+  ownership: number;
   rep: number;
 }
 
 /** What reputation is worth at this company's heat: everything it earns is multiplied by this. */
 export const heatMultiplier = (s: GameState): number => 1 + REP.perHeat * companyHeat(s);
 
-/** What selling this company would pay in reputation. */
+/** What selling this company would pay in reputation: more for its heat, the first in an industry, and more of it still owned. */
 export function exitValue(s: GameState): ExitValue {
   const first = !s.founder.records[s.founder.industry];
-  return { heat: companyHeat(s), first, rep: Math.round(REP.base * heatMultiplier(s) * (first ? REP.firstIndustry : 1)) };
+  const ownership = s.ownership;
+  return { heat: companyHeat(s), first, ownership, rep: Math.round(REP.base * heatMultiplier(s) * (first ? REP.firstIndustry : 1) * (REP.ownershipBase + ownership)) };
 }
 
 /** Why reputation came in during a company. */
@@ -314,7 +317,7 @@ export function foundStartup(s: GameState, trait: FounderTraitId, now: number, i
   s.market.base = { sprints: st.sprints, bugs: st.bugs, escaped: st.bugsEscaped, incidents: st.coffees + st.outagesFixed + st.conflictsResolved };
   // Head starts from the tree.
   s.stars = FOUNDER_VALUES.introsStars * treeLevel(s, 'intros');
-  const cofounder = senior ? { ...senior, id: s.nextDevId++ } : null;
+  const cofounder = senior ? { ...senior, id: s.nextDevId++, cofounder: true } : null;
   if (cofounder) s.team.push(cofounder);
   return { trait: def, second: second ?? null, exit, library: s.founder.libraries[s.founder.libraries.length - 1], cofounder, record };
 }

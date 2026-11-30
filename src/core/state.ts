@@ -1,4 +1,4 @@
-import { AUTOMATION, BUGS, INCIDENTS, INFRA, MARKET, type BossKind, type ChallengeId, type EffectId, type ForkId, type ForkPolicy, type FounderNodeId, type FounderTraitId, type IndustryId, type IssueKind, type LanguageId, type PatternId, type PlanId, type ProjectId, type PullId, type RfcId, type RoleId, type RuleAction, type RuleTrigger, type SegmentId, type ServiceId, type TermId, type TraitId, type WorkflowId } from './content';
+import { AUTOMATION, BUGS, INCIDENTS, INFRA, MARKET, MONEY, type BossKind, type ChallengeId, type EffectId, type ForkId, type ForkPolicy, type FounderNodeId, type FundingOfferId, type FounderTraitId, type IndustryId, type IssueKind, type LanguageId, type PatternId, type PlanId, type ProjectId, type PullId, type RfcId, type RoleId, type RuleAction, type RuleTrigger, type SegmentId, type ServiceId, type TermId, type TraitId, type WorkflowId } from './content';
 import { D, type Decimal } from './num';
 
 export type BuyAmount = 1 | 10 | 'max';
@@ -153,8 +153,6 @@ export interface CorpState {
   baseRevenue: number;
   /** What the board expects this quarter. */
   guidance: number;
-  /** Cash to spend on acquisitions. */
-  cash: number;
   stock: number;
   /** Quarters beaten in all, and in a row right now. */
   beats: number;
@@ -283,6 +281,14 @@ export interface Developer {
   face: number;
   /** Seconds on the team (time away counts in part): promotions come with tenure. */
   xp: number;
+  /** A co-founder (the founder tree's node) works for equity: no salary. */
+  cofounder?: boolean;
+}
+
+/** What the team is owed: salary built up since the last payday, and back pay a payday couldn't cover. */
+export interface PayrollState {
+  accrued: number;
+  arrears: number;
 }
 
 export interface Boss {
@@ -490,11 +496,15 @@ export interface GameState {
   nextBossAt: number;
   /** Kinds of boss beaten at least once. */
   bossKinds: BossKind[];
-  /** Funding rounds raised. */
+  /** Funding rounds raised, and the term sheet taken at each. */
   round: number;
-  equity: number;
-  equitySpent: number;
-  /** Company perk levels, bought with equity. */
+  raises: FundingOfferId[];
+  /** The company's bank, in dollars: revenue, rounds raised, less perks, hires, payroll, plans and rivals. */
+  cash: number;
+  /** The share of the company the founder still owns (1 until the first round sells some). */
+  ownership: number;
+  payroll: PayrollState;
+  /** Company perk levels, bought with cash. */
   company: Record<string, number>;
   /** Newest first. */
   mail: MailItem[];
@@ -521,7 +531,7 @@ export const newMarket = (): MarketState => ({
 });
 
 export const newCorp = (): CorpState => ({
-  ipoAt: 0, endingSeen: false, quarter: 0, elapsed: 0, revenue: 0, baseRevenue: 0, guidance: 0, cash: 0, stock: 100, beats: 0, streak: 0, reports: [],
+  ipoAt: 0, endingSeen: false, quarter: 0, elapsed: 0, revenue: 0, baseRevenue: 0, guidance: 0, stock: 100, beats: 0, streak: 0, reports: [],
   hearing: null, hearingRetryAt: 0, monopolyAt: 0, monopolySeen: false, plan: null, startRate: 0,
 });
 
@@ -620,8 +630,10 @@ export function newGame(now: number): GameState {
     nextBossAt: 0,
     bossKinds: [],
     round: 0,
-    equity: 0,
-    equitySpent: 0,
+    raises: [],
+    cash: MONEY.startCash,
+    ownership: 1,
+    payroll: { accrued: 0, arrears: 0 },
     company: {},
     mail: [],
     nextMailAt: 0,

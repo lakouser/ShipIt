@@ -7,7 +7,7 @@ import { canRaise, roundName, starsForNextRound } from '../core/funding';
 import type { Game } from '../core/game';
 import { majorsUnlocked, starsForNextXp, xpAvailable } from '../core/major';
 import { churnShare, standing, usersNow } from '../core/market';
-import { clock, fmt, fmtRate } from '../core/num';
+import { clock, fmt, fmtMoney, fmtRate } from '../core/num';
 import { buildLeft, currentVersion, linesForStars, shipGain, starsAvailable } from '../core/ship';
 import { languageExt, type LanguageId } from './codegen';
 import { tickerItems } from './charts';
@@ -124,7 +124,7 @@ export class Header {
     this.html(
       'sub',
       el.sub,
-      `${inStore ? '' : `${esc(projectOf(s).dir)} `}v${currentVersion(s)} · <span class="st">${short(s.stars)}</span> ★ · ${esc(careerTitle(s))}`,
+      `${inStore ? '' : `${esc(projectOf(s).dir)} `}v${currentVersion(s)} · <span class="st">${short(s.stars)}</span> ★${!inStore && s.stats.ships > 0 ? ` · <span class="st">${fmtMoney(s.cash)}</span>` : ''} · ${esc(careerTitle(s))}`,
     );
     el.tline.hidden = !inStore;
     if (inStore) {
@@ -132,7 +132,7 @@ export class Header {
       if (!el.tline.firstElementChild) el.tline.innerHTML = '<span class="tl-l"></span><span class="ticker"><span class="tape"></span></span><span class="tl-r"></span>';
       const [left, ticker, right] = Array.from(el.tline.children) as HTMLElement[];
       const drift = churnShare(s) > 0 ? ` <span class="bad">▼</span>` : '';
-      this.html('tl-l', left, `<span class="tapp">${esc(s.market.appName)}</span><span>${fmt(usersNow(s))} users</span><span class="trk">#${standing(s, now).rank}</span>${drift}`);
+      this.html('tl-l', left, `<span class="tapp">${esc(s.market.appName)}</span><span>${fmt(usersNow(s))} users</span><span class="st">${fmtMoney(s.cash)}</span><span class="trk">#${standing(s, now).rank}</span>${drift}`);
       this.html('tl-r', right, s.corp.ipoAt ? `<span class="trd">Q${s.corp.quarter} ${clock(quarterLeft(s))}</span>` : s.round > 0 ? `<span class="trd">${esc(roundName(s.round))}</span>` : '');
       // The tape: after the IPO, the same items twice, so the loop has no seam.
       const tape = ticker.firstElementChild;

@@ -1,4 +1,4 @@
-import { BOSSES, CHALLENGE, CORP, DEBT, EFFECTS, FOUNDER, FUNDING, MARKET, MASTERY, MILESTONE, ROADMAP, ROLES, STACKS, TEAM, TRAITS, packageName, type EffectId, type ForkDef, type LanguageId, type UpgradeKind } from '../core/content';
+import { BOSSES, CHALLENGE, CORP, DEBT, EFFECTS, FOUNDER, MARKET, MASTERY, MILESTONE, ROADMAP, ROLES, STACKS, TEAM, TRAITS, packageName, type EffectId, type ForkDef, type LanguageId, type UpgradeKind } from '../core/content';
 import { starBonus } from '../core/economy';
 import type { GameEvent } from '../core/game';
 import { mailDef } from '../core/mail';
@@ -110,7 +110,7 @@ export function describe(e: GameEvent): LogLine[] {
     case 'applicant':
       return [{ kind: 'info', text: `${e.dev.name} (${TRAITS[e.dev.trait].label}) applied to join the team: see co/team` }];
     case 'hired':
-      return [{ kind: 'ok', text: `${e.dev.name} joined the team for ${fmt(e.cost)} lines` }];
+      return [{ kind: 'ok', text: `${e.dev.name} joined the team: ${fmtMoney(e.cost)} signing bonus` }];
     case 'assigned':
       return [{ kind: 'cmd', text: `assign ${e.dev.name} --to ${ROLES[e.dev.role].label} (${ROLES[e.dev.role].summary})` }];
     case 'letGo':
@@ -164,7 +164,7 @@ export function describe(e: GameEvent): LogLine[] {
       return [{ kind: 'info', text: `${e.headline.outlet}: ${e.headline.text}` }];
     case 'raised':
       return [
-        { kind: 'ok', text: `${e.result.name} round closed: x${FUNDING.outputPerRound} output for good, +${e.result.equity} equity` },
+        { kind: 'ok', text: `${e.result.name} round closed (${e.result.offer.name}): ${fmtMoney(e.result.amount)} for ${Math.round(e.result.offer.share * 100)}% of the company, x${e.result.offer.output} output for good. you own ${Math.round(e.result.ownership * 100)}%` },
         { kind: 'cmd', text: `git init --lang ${stackName(e.result.stack).toLowerCase()} (${e.result.ipo ? 'the company is public' : 'the rewrite begins'})` },
       ];
     case 'companyPerk':
@@ -242,6 +242,12 @@ export function describe(e: GameEvent): LogLine[] {
       return [{ kind: 'ok', text: `~/.founder/${e.node.branch}/${e.node.file}${Number.isFinite(e.node.maxLevel) && e.node.maxLevel > 1 ? ` level ${e.level}` : e.node.maxLevel === Infinity ? ` level ${e.level}` : ''}: ${e.node.summary}` }];
     case 'rep':
       return [{ kind: 'info', text: `+${fmt(Math.round(e.amount * 100) / 100)} reputation: ${e.reason === 'round' ? 'a round raised' : e.reason === 'ipo' ? 'the ipo' : e.reason === 'rival' ? 'a rival bought' : 'a quarter beaten'}` }];
+    case 'payday':
+      return e.payday.owed > 0
+        ? [{ kind: 'warn', text: `payday for ${e.version}: paid ${fmtMoney(e.payday.paid)}, ${fmtMoney(e.payday.owed)} still owed. the team works at half speed until it's paid` }]
+        : [{ kind: 'info', text: `payday for ${e.version}: ${fmtMoney(e.payday.paid)} in salaries` }];
+    case 'backPaid':
+      return [{ kind: 'ok', text: 'back pay cleared: the team is back to full speed' }];
     case 'libraryLevel':
       return [{ kind: 'ok', text: `github.com/you/${e.level.library.name} reached level ${e.level.level}: +${e.level.rep} reputation, and more of what it was good at, for good` }];
     default:
