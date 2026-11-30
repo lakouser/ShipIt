@@ -1387,7 +1387,7 @@ export const REP = {
   perRound: 2,
   ipo: 10,
   perRival: 0.25,
-  perBeat: 1,
+  perBeat: 2,
   beatCap: 20,
   /** ...and everything is worth this much more for every point of heat. */
   perHeat: 0.25,
